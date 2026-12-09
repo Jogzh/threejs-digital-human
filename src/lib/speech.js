@@ -10,11 +10,7 @@ export function canSpeak(useServerVoice = true) {
   return (useServerVoice && typeof Audio !== 'undefined') || hasBrowserVoice()
 }
 
-export function stopSpeaking() {
-  activePlayback?.abort()
-}
-
-async function playServerVoice(text, signal, onStart, engine) {
+export async function prepareServerVoice(text, signal) {
   const response = await fetch('/api/tts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'audio/*' },
@@ -25,6 +21,12 @@ async function playServerVoice(text, signal, onStart, engine) {
     throw new Error('服务端语音服务暂时不可用。')
   }
   const audioBlob = await response.blob()
+  if (signal.aborted) return null
+  if (!audioBlob.size) throw new Error('服务端未返回语音。')
+  return audioBlob
+}
+
+async function playAudioBlob(audioBlob, signal, onStart, engine) {
   if (signal.aborted) return false
   const audio = new Audio()
   const url = URL.createObjectURL(audioBlob)
@@ -91,25 +93,29 @@ async function playBrowserVoice(text, signal, onStart) {
 }
 
 /** Resolves true on completion and false on cancellation. onStart fires once when audio starts. */
-export async function speakText(text, { useServerVoice = true, engine = 'server', signal, onStart } = {}) {
+export async function speakText(text, { useServerVoice = true, engine = 'server', signal, onStart, preparedAudio } = {}) {
   const value = text?.trim()
   if (!value || signal?.aborted) return false
-  stopSpeaking()
+  activePlayback?.abort()
   const playback = new AbortController()
   activePlayback = playback
   const cancel = () => playback.abort()
   signal?.addEventListener('abort', cancel, { once: true })
   let started = false
-  const markStarted = (engine) => {
+  const markStarted = (voiceEngine) => {
     if (!playback.signal.aborted && !started) {
       started = true
-      onStart?.(engine)
+      onStart?.(voiceEngine)
     }
   }
   try {
     if (useServerVoice && typeof Audio !== 'undefined') {
       try {
-        return await playServerVoice(value, playback.signal, markStarted, engine)
+        // A null preparation result sends the segment to browser speech without retrying synthesis.
+        const audio = preparedAudio === undefined ? await prepareServerVoice(value, playback.signal) : preparedAudio
+        if (playback.signal.aborted) return false
+        if (!audio) throw new Error('服务端语音服务暂时不可用。')
+        return await playAudioBlob(audio, playback.signal, markStarted, engine)
       } catch (error) {
         if (playback.signal.aborted) return false
         if (error.name === 'NotAllowedError') throw new Error(playbackBlocked)

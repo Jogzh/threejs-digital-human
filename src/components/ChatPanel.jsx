@@ -32,6 +32,7 @@ function Welcome({ onSend }) {
 
 function Turn({ turn, last, pendingId, voice, retry }) {
   const reading = voice.active?.id === turn.id
+  const pending = pendingId === turn.id
   return (
     <article className="turn">
       <div className="user-message">
@@ -41,15 +42,15 @@ function Turn({ turn, last, pendingId, voice, retry }) {
       {turn.answer && (
         <div className="assistant-message">
           <div className="message-byline"><Wave className="byline-wave" /> Luma <time>{clock.format(turn.receivedAt)}</time></div>
-          <p className="bubble">{turn.answer}</p>
-          {voice.supported && (
+          <p className="bubble" aria-busy={pending}>{turn.answer}</p>
+          {voice.supported && (!pending || reading) && (
             <button className="text-action" onClick={() => voice.play(turn.id, turn.answer)}>
               {reading ? <Square size={13} /> : <Volume2 size={14} />}{reading ? '停止' : '朗读'}
             </button>
           )}
         </div>
       )}
-      {pendingId === turn.id && <p className="thinking-line" role="status"><Wave /> Luma 正在思考…</p>}
+      {pending && <p className="thinking-line" role="status"><Wave /> Luma {turn.answer ? '正在回复…' : '正在思考…'}</p>}
       {turn.error && (
         <div className="error-note" role="status">
           <span>{turn.error}</span>

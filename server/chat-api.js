@@ -1,8 +1,11 @@
+import { once } from 'node:events'
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts'
+import { readSse } from '../src/lib/sse.js'
 
-const DEFAULT_PROMPT = '你是 Luma，一个友好、善于倾听的数字人伙伴。默认用自然的中文交流，通常用一到三个短段落回答，适合直接朗读。'
+const DEFAULT_PROMPT = '你是 Luma，一个友好、善于倾听的数字人伙伴。默认用自然的中文交流，先用一个简短完整的句子回应重点，再用一到三个短段落展开，适合直接朗读。'
 const MAX_BODY_BYTES = 1024 * 1024
 const MAX_TEXT_CHARS = 8000
+const MAX_CHAT_BYTES = 512 * 1024
 const MAX_AUDIO_BYTES = 48 * 1024 * 1024
 const EDGE_VOICE = 'zh-CN-YunxiaNeural'
 const EDGE_OUTPUT_FORMAT = OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
@@ -125,7 +128,20 @@ function chatMessages(items, prompt) {
   return [{ role: 'system', content: prompt }, ...history]
 }
 
-async function forwardJson({ url, provider, body, headers, signal, timeoutMs, maxBytes }) {
+async function collectBody(response, maxBytes, provider) {
+  let size = 0
+  const chunks = []
+  if (response.body) {
+    for await (const chunk of response.body) {
+      size += chunk.byteLength
+      if (size > maxBytes) throw new ApiError(502, 'response_too_large', `${provider} 返回的内容过大。`)
+      chunks.push(chunk)
+    }
+  }
+  return Buffer.concat(chunks, size)
+}
+
+async function forwardJson({ url, provider, body, headers, signal, timeoutMs, maxBytes }, consume = collectBody) {
   const deadline = AbortSignal.timeout(timeoutMs)
   try {
     const response = await fetch(url, {
@@ -142,16 +158,7 @@ async function forwardJson({ url, provider, body, headers, signal, timeoutMs, ma
       if (!response.ok) throw new ApiError(502, 'upstream_error', `${provider} 暂时无法完成请求（HTTP ${response.status}）。`)
       throw new ApiError(502, 'response_too_large', `${provider} 返回的内容过大。`)
     }
-    let size = 0
-    const chunks = []
-    if (response.body) {
-      for await (const chunk of response.body) {
-        size += chunk.byteLength
-        if (size > maxBytes) throw new ApiError(502, 'response_too_large', `${provider} 返回的内容过大。`)
-        chunks.push(chunk)
-      }
-    }
-    return Buffer.concat(chunks, size)
+    return await consume(response, maxBytes, provider)
   } catch (error) {
     if (error instanceof ApiError || signal.aborted) throw error
     if (deadline.aborted) throw new ApiError(504, 'timeout', `${provider} 响应超时，请稍后重试。`)
@@ -159,28 +166,106 @@ async function forwardJson({ url, provider, body, headers, signal, timeoutMs, ma
   }
 }
 
-async function chatReply(body, config, signal) {
+function invalidReply() {
+  return new ApiError(502, 'invalid_reply', '模型服务未返回有效的文字回复，请重新发送。')
+}
+
+function parseChatEvent(data) {
+  try {
+    return JSON.parse(data)
+  } catch {
+    throw invalidReply()
+  }
+}
+
+function choiceText(value) {
+  if (typeof value === 'string') return value
+  if (!Array.isArray(value)) return ''
+  return value.map(part => {
+    const text = typeof part === 'string' ? part : part?.text
+    return typeof text === 'string' ? text : ''
+  }).join('')
+}
+
+function readChatText(raw) {
+  const reply = parseChatEvent(raw.toString('utf8'))
+  const content = choiceText(reply?.choices?.[0]?.message?.content).trim()
+  if (!content) throw invalidReply()
+  return content
+}
+
+function sseEvent(data, event = '') {
+  return `${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(data)}\n\n`
+}
+
+async function relayChatEvents(response, res, signal, maxBytes) {
+  let bytes = 0
+  let content = ''
+  let finished = false
+  const events = readSse(response.body, size => {
+    bytes += size
+    if (bytes > maxBytes) throw new ApiError(502, 'response_too_large', '模型服务返回的内容过大。')
+  })
+  for await (const { data, event } of events) {
+    if (data.trim() === '[DONE]') {
+      finished = true
+      break
+    }
+    const reply = parseChatEvent(data)
+    if (event === 'error' || reply?.error) throw new ApiError(502, 'upstream_error', '模型服务暂时无法完成请求，请稍后重试。')
+    const choice = reply?.choices?.[0]
+    const delta = choiceText(choice?.delta?.content ?? choice?.message?.content)
+    if (delta) {
+      content += delta
+      if (content.length > MAX_TEXT_CHARS) throw new ApiError(502, 'response_too_large', '模型服务返回的文字过大。')
+      signal.throwIfAborted()
+      if (!res.write(sseEvent({ delta }))) await once(res, 'drain', { signal })
+    }
+    if (choice?.finish_reason) finished = true
+  }
+  if (!content.trim()) throw invalidReply()
+  if (!finished) throw new ApiError(502, 'incomplete_reply', '模型连接已中断，请重试。')
+}
+
+async function chatReply(body, config, signal, res) {
   const messages = chatMessages(body.messages, config.systemPrompt)
   if (!config.chatUrl || !config.apiKey || !config.model) {
     throw new ApiError(503, 'missing_config', '请在服务端配置有效的 OPENAI_BASE_URL、OPENAI_API_KEY 和 OPENAI_MODEL，然后重启服务。')
   }
-  const headers = { ...config.extraHeaders, Authorization: `Bearer ${config.apiKey}` }
-  const raw = await forwardJson({
-    url: config.chatUrl, provider: '模型服务', signal, timeoutMs: config.timeoutMs, maxBytes: 512 * 1024, headers,
-    body: {
-      model: config.model, stream: false, max_tokens: 1536,
-      messages,
-    },
-  })
-  let content
-  try {
-    const reply = JSON.parse(raw.toString('utf8'))
-    content = reply.choices?.[0]?.message?.content
-  } catch { /* The user receives the same safe error for malformed and empty replies. */ }
-  if (typeof content !== 'string' || !content.trim()) {
-    throw new ApiError(502, 'invalid_reply', '模型服务未返回有效的文字回复，请重新发送。')
+  const stream = body.stream === true
+  const request = {
+    url: config.chatUrl,
+    provider: '模型服务',
+    signal,
+    timeoutMs: config.timeoutMs,
+    maxBytes: MAX_CHAT_BYTES,
+    headers: { ...config.extraHeaders, Authorization: `Bearer ${config.apiKey}` },
+    body: { model: config.model, stream, max_tokens: 1536, messages },
   }
-  return { content: content.trim() }
+  if (!stream) {
+    const raw = await forwardJson(request)
+    return json(res, 200, { content: readChatText(raw) })
+  }
+
+  await forwardJson(request, async (response, maxBytes, provider) => {
+    signal.throwIfAborted()
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store, no-transform',
+      'X-Accel-Buffering': 'no',
+      'X-Content-Type-Options': 'nosniff',
+    })
+    res.flushHeaders()
+    if (response.headers.get('content-type')?.toLowerCase().startsWith('text/event-stream')) {
+      await relayChatEvents(response, res, signal, maxBytes)
+    } else {
+      const delta = readChatText(await collectBody(response, maxBytes, provider))
+      if (delta.length > MAX_TEXT_CHARS) throw new ApiError(502, 'response_too_large', '模型服务返回的文字过大。')
+      signal.throwIfAborted()
+      res.write(sseEvent({ delta }))
+    }
+  })
+  if (!signal.aborted) res.end(sseEvent({ done: true }))
 }
 
 async function synthesizeEdge(text, signal) {
@@ -188,15 +273,18 @@ async function synthesizeEdge(text, signal) {
   let audioStream
   const chunks = []
   let size = 0
-  const abort = () => audioStream?.destroy()
+  const close = () => {
+    audioStream?.destroy()
+    tts.close()
+  }
+  signal.addEventListener('abort', close, { once: true })
   try {
+    signal.throwIfAborted()
     await tts.setMetadata(EDGE_VOICE, EDGE_OUTPUT_FORMAT)
-    if (signal.aborted) throw new Error('语音请求已取消。')
+    signal.throwIfAborted()
     audioStream = tts.toStream(text).audioStream
-    signal.addEventListener('abort', abort, { once: true })
-    if (signal.aborted) abort()
     for await (const chunk of audioStream) {
-      if (signal.aborted) throw new Error('语音请求已取消。')
+      signal.throwIfAborted()
       size += chunk.length
       if (size > MAX_AUDIO_BYTES) throw new ApiError(502, 'response_too_large', 'Edge TTS 返回的音频过大。')
       chunks.push(Buffer.from(chunk))
@@ -207,9 +295,8 @@ async function synthesizeEdge(text, signal) {
     if (error instanceof ApiError || signal.aborted) throw error
     throw new ApiError(502, 'tts_unavailable', 'Edge TTS 暂时无法合成语音，请稍后重试。')
   } finally {
-    signal.removeEventListener('abort', abort)
-    audioStream?.destroy()
-    tts.close()
+    signal.removeEventListener('abort', close)
+    if (!signal.aborted) close()
   }
 }
 
@@ -251,7 +338,10 @@ export function createChatApiHandler(env = {}) {
       }
       res.once('close', disconnected)
       const body = await readJsonBody(req)
-      if (path === '/api/chat') return json(res, 200, await chatReply(body, config, connection.signal))
+      if (path === '/api/chat') {
+        await chatReply(body, config, connection.signal, res)
+        return
+      }
       const { audio, contentType } = await synthesize(body, config, connection.signal)
       res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': audio.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
       res.end(audio)
@@ -259,7 +349,9 @@ export function createChatApiHandler(env = {}) {
       if (res.destroyed || connection.signal.aborted) return
       req.resume()
       const failure = error instanceof ApiError ? error : new ApiError(500, 'internal_error', '服务暂时不可用，请稍后再试。')
-      json(res, failure.status, { error: { code: failure.code, message: failure.message } })
+      const payload = { error: { code: failure.code, message: failure.message } }
+      if (res.headersSent) return res.end(sseEvent(payload, 'error'))
+      json(res, failure.status, payload)
     } finally {
       res.off('close', disconnected)
     }

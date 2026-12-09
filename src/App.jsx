@@ -84,7 +84,10 @@ export default function App() {
       voice.stop()
       actions.play(matchAvatarAction(prompt))
     },
-    onReply: voice.readReply,
+    onReplyStart: voice.beginReply,
+    onReplyChunk: voice.appendReply,
+    onReplyEnd: voice.finishReply,
+    onReplyCancel: voice.cancelReply,
   })
 
   return (

@@ -1,5 +1,57 @@
 import { useEffect, useRef, useState } from 'react'
-import { canSpeak, speakText } from '../lib/speech'
+import { canSpeak, prepareServerVoice, speakText } from '../lib/speech'
+
+const sentenceEnd = /[。！？!?；;…\n]+[”’」』）》】"]*|\.(?=\s)/u
+const clauseEnd = /[，,：:、]/u
+const speakable = /[\p{Letter}\p{Number}]/u
+const firstClauseMin = 16
+const firstSentenceLimit = 48
+
+function speechBoundary(text, first) {
+  const sentence = sentenceEnd.exec(text)
+  const end = sentence ? sentence.index + sentence[0].length : 0
+  if (first && text.length >= firstSentenceLimit && (!end || end > firstSentenceLimit)) {
+    const clause = text.slice(firstClauseMin - 1, firstSentenceLimit).search(clauseEnd)
+    if (clause >= 0) return firstClauseMin + clause
+  }
+  return end
+}
+
+function takeSegment(queue) {
+  if (queue.pending.length || queue.done) return Promise.resolve(queue.pending.shift())
+  return new Promise(resolve => { queue.waiting = resolve })
+}
+
+function enqueue(queue, segment) {
+  const text = segment.trim()
+  if (!speakable.test(text)) return
+  queue.hasSegment = true
+  if (queue.waiting) {
+    queue.waiting(text)
+    queue.waiting = null
+  } else {
+    queue.pending.push(text)
+  }
+}
+
+function closeQueue(queue) {
+  queue.done = true
+  queue.waiting?.()
+  queue.waiting = null
+}
+
+function abortPlayback(playback) {
+  playback.controller.abort()
+  if (playback.queue) closeQueue(playback.queue)
+}
+
+async function prepareNext(playback) {
+  const { queue, useServerVoice, controller: { signal } } = playback
+  const text = await takeSegment(queue)
+  if (!text || signal.aborted) return null
+  const audio = useServerVoice ? await prepareServerVoice(text, signal).catch(() => null) : null
+  return { text, audio }
+}
 
 export function useReplyVoice(voiceProvider) {
   const current = useRef(null)
@@ -11,41 +63,101 @@ export function useReplyVoice(voiceProvider) {
   const supported = canSpeak(useServerVoice)
 
   useEffect(() => () => {
-    current.current?.controller.abort()
+    if (current.current) abortPlayback(current.current)
     current.current = null
   }, [])
 
   function stop() {
-    current.current?.controller.abort()
+    if (current.current) abortPlayback(current.current)
     current.current = null
     setActive(null)
     setError('')
   }
 
-  async function play(id, text) {
-    const togglingOff = current.current?.id === id
+  function start(id, queue = null) {
     stop()
-    if (togglingOff || !supported) return
-    const controller = new AbortController()
-    current.current = { id, controller }
+    const playback = {
+      id, queue, useServerVoice: useServerVoice && typeof Audio !== 'undefined',
+      engine: voiceProvider, controller: new AbortController(),
+    }
+    current.current = playback
     setActive({ id, playing: false })
+    return playback
+  }
+
+  function speak(playback, text, preparedAudio) {
+    return speakText(text, {
+      useServerVoice: playback.useServerVoice,
+      engine: playback.engine,
+      signal: playback.controller.signal,
+      preparedAudio,
+      onStart: engine => {
+        if (current.current === playback) setActive({ id: playback.id, playing: true, engine })
+      },
+    })
+  }
+
+  async function run(playback, play) {
     try {
-      await speakText(text, {
-        useServerVoice,
-        engine: voiceProvider,
-        signal: controller.signal,
-        onStart: engine => {
-          if (!controller.signal.aborted) setActive({ id, playing: true, engine })
-        },
-      })
+      await play()
     } catch (cause) {
-      if (!controller.signal.aborted) setError(cause.message || '语音播放失败，请点击朗读重试。')
+      if (!playback.controller.signal.aborted) setError(cause.message || '语音播放失败，请点击朗读重试。')
     } finally {
-      if (current.current?.controller === controller) {
+      abortPlayback(playback)
+      if (current.current === playback) {
         current.current = null
         setActive(null)
       }
     }
+  }
+
+  function play(id, text) {
+    if (current.current?.id === id) return stop()
+    if (!supported) return
+    const playback = start(id)
+    void run(playback, () => speak(playback, text))
+  }
+
+  function beginReply(id) {
+    if (!auto.current || !supported) return
+    const playback = start(id, { pending: [], buffer: '', done: false, hasSegment: false, waiting: null })
+    void run(playback, async () => {
+      const { signal } = playback.controller
+      let next = prepareNext(playback)
+      while (!signal.aborted) {
+        const segment = await next
+        if (!segment || signal.aborted) return
+        // Keep one segment in preparation while this segment plays.
+        next = prepareNext(playback)
+        if (!await speak(playback, segment.text, segment.audio)) return
+        if (current.current === playback) setActive({ id, playing: false })
+      }
+    })
+  }
+
+  function appendReply(id, delta) {
+    const playback = current.current
+    const queue = playback?.queue
+    if (!queue || playback.id !== id) return
+    queue.buffer += delta
+    let end = speechBoundary(queue.buffer, !queue.hasSegment)
+    while (end) {
+      enqueue(queue, queue.buffer.slice(0, end))
+      queue.buffer = queue.buffer.slice(end)
+      end = speechBoundary(queue.buffer, !queue.hasSegment)
+    }
+  }
+
+  function finishReply(id) {
+    const playback = current.current
+    const queue = playback?.queue
+    if (!queue || playback.id !== id) return
+    enqueue(queue, queue.buffer)
+    closeQueue(queue)
+  }
+
+  function cancelReply(id) {
+    if (current.current?.id === id && current.current.queue) stop()
   }
 
   function toggleAuto() {
@@ -54,9 +166,5 @@ export function useReplyVoice(voiceProvider) {
     if (!auto.current) stop()
   }
 
-  function readReply(id, text) {
-    if (auto.current) void play(id, text)
-  }
-
-  return { active, automatic, supported, error, stop, play, readReply, toggleAuto }
+  return { active, automatic, supported, error, stop, play, beginReply, appendReply, finishReply, cancelReply, toggleAuto }
 }
