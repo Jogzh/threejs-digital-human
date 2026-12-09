@@ -1,0 +1,229 @@
+const DEFAULT_PROMPT = '你是 Luma，一个友好、善于倾听的数字人伙伴。默认用自然的中文交流，通常用一到三个短段落回答，适合直接朗读。'
+const MAX_BODY_BYTES = 1024 * 1024
+const MAX_TEXT_CHARS = 8000
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+
+class ApiError extends Error {
+  constructor(status, code, message) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+function httpUrl(value) {
+  if (!value || !URL.canParse(value)) return null
+  const url = new URL(value)
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash) return null
+  return url
+}
+
+function getConfig(env) {
+  const extraHeaders = JSON.parse(env.OPENAI_EXTRA_HEADERS?.trim() || '{}')
+  if (!extraHeaders || Array.isArray(extraHeaders) || typeof extraHeaders !== 'object' ||
+      Object.values(extraHeaders).some(value => typeof value !== 'string')) {
+    throw new Error('OPENAI_EXTRA_HEADERS 需要填写值为字符串的 JSON 对象。')
+  }
+  const base = httpUrl(env.OPENAI_BASE_URL?.trim())
+  const timeout = Number(env.OPENAI_TIMEOUT_MS)
+  return {
+    chatUrl: base && !base.search ? `${base.href.replace(/\/+$/, '')}/chat/completions` : null,
+    apiKey: env.OPENAI_API_KEY?.trim(),
+    model: env.OPENAI_MODEL?.trim(),
+    systemPrompt: env.OPENAI_SYSTEM_PROMPT?.trim() || DEFAULT_PROMPT,
+    extraHeaders,
+    timeoutMs: Number.isInteger(timeout) && timeout > 0 ? Math.min(timeout, 180_000) : 60_000,
+    piperUrl: httpUrl(env.PIPER_URL?.trim()),
+    hasPiper: Boolean(env.PIPER_URL?.trim()),
+  }
+}
+
+function json(res, status, value) {
+  const body = Buffer.from(JSON.stringify(value))
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Length': body.length,
+  })
+  res.end(body)
+}
+
+export function requestPath(rawUrl) {
+  try {
+    if (!rawUrl?.startsWith('/') || rawUrl.startsWith('//')) throw new Error()
+    const pathname = decodeURIComponent(rawUrl.split('?', 1)[0])
+    if (/[\\\x00-\x1f\x7f]/.test(pathname) || pathname.split('/').includes('..')) throw new Error()
+    return pathname
+  } catch {
+    throw new ApiError(400, 'invalid_url', '请求地址无效。')
+  }
+}
+
+function sameOrigin(req, bindHost) {
+  const host = req.headers.host && httpUrl(`http://${req.headers.host}`)
+  if (!host || (LOOPBACK_HOSTS.has(bindHost) && !LOOPBACK_HOSTS.has(host.hostname))) return false
+  const site = req.headers['sec-fetch-site']
+  if (site && site !== 'same-origin' && site !== 'none') return false
+  const origin = req.headers.origin
+  if (origin === undefined) return true
+  const url = httpUrl(origin)
+  if (!url || url.origin !== origin) return false
+  // Browsers keep Sec-Fetch-Site when a same-origin HTTPS request travels through a reverse proxy.
+  const scheme = site === 'same-origin' ? url.protocol : req.socket.encrypted ? 'https:' : 'http:'
+  const target = httpUrl(`${scheme}//${req.headers.host}`)
+  return url.origin === target?.origin
+}
+
+async function readJsonBody(req) {
+  if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+    throw new ApiError(415, 'content_type', '请使用 application/json 提交请求。')
+  }
+  const tooLarge = () => new ApiError(413, 'body_too_large', '请求内容过大，请缩短消息后重试。')
+  if (Number(req.headers['content-length']) > MAX_BODY_BYTES) throw tooLarge()
+  let size = 0
+  const chunks = []
+  // Keep the socket available to deliver a 413 even for an oversized chunked body.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length
+    if (size > MAX_BODY_BYTES) throw tooLarge()
+    chunks.push(chunk)
+  }
+  try {
+    const body = JSON.parse(Buffer.concat(chunks, size).toString('utf8'))
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error()
+    return body
+  } catch {
+    throw new ApiError(400, 'invalid_json', '请求体必须是有效的 JSON 对象。')
+  }
+}
+
+function validatedText(value, limit) {
+  if (typeof value !== 'string' || !value.trim()) throw new ApiError(400, 'empty_text', '请输入消息内容。')
+  if (value.length > limit) throw new ApiError(400, 'text_too_long', `消息长度不能超过 ${limit} 个字符。`)
+  return value.trim()
+}
+
+function chatMessages(items, prompt) {
+  if (!Array.isArray(items) || items.length === 0 || items.length > 40) {
+    throw new ApiError(400, 'invalid_history', '对话记录应包含 1 至 40 条消息。')
+  }
+  const history = items.map((item) => {
+    if (item?.role !== 'user' && item?.role !== 'assistant') {
+      throw new ApiError(400, 'invalid_role', '对话记录仅支持 user 和 assistant 角色。')
+    }
+    return { role: item.role, content: validatedText(item.content, item.role === 'user' ? 2000 : MAX_TEXT_CHARS) }
+  })
+  if (history.at(-1).role !== 'user') throw new ApiError(400, 'invalid_history', '最后一条消息应来自用户。')
+  return [{ role: 'system', content: prompt }, ...history]
+}
+
+async function forwardJson({ url, provider, body, headers, signal, timeoutMs, maxBytes }) {
+  const deadline = AbortSignal.timeout(timeoutMs)
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      redirect: 'error',
+      signal: AbortSignal.any([signal, deadline]),
+      body: JSON.stringify(body),
+    })
+    if (!response.ok || Number(response.headers.get('content-length')) > maxBytes) {
+      await response.body?.cancel()
+      if (response.status === 429) throw new ApiError(429, 'rate_limited', `${provider} 请求过于频繁，请稍后再试。`)
+      if ([401, 403].includes(response.status)) throw new ApiError(502, 'upstream_auth', `${provider} 拒绝了访问，请检查服务端的接入配置。`)
+      if (!response.ok) throw new ApiError(502, 'upstream_error', `${provider} 暂时无法完成请求（HTTP ${response.status}）。`)
+      throw new ApiError(502, 'response_too_large', `${provider} 返回的内容过大。`)
+    }
+    let size = 0
+    const chunks = []
+    if (response.body) {
+      for await (const chunk of response.body) {
+        size += chunk.byteLength
+        if (size > maxBytes) throw new ApiError(502, 'response_too_large', `${provider} 返回的内容过大。`)
+        chunks.push(chunk)
+      }
+    }
+    return Buffer.concat(chunks, size)
+  } catch (error) {
+    if (error instanceof ApiError || signal.aborted) throw error
+    if (deadline.aborted) throw new ApiError(504, 'timeout', `${provider} 响应超时，请稍后重试。`)
+    throw new ApiError(502, 'upstream_unavailable', `无法连接 ${provider}，请检查服务地址与网络。`)
+  }
+}
+
+async function chatReply(body, config, signal) {
+  const messages = chatMessages(body.messages, config.systemPrompt)
+  if (!config.chatUrl || !config.apiKey || !config.model) {
+    throw new ApiError(503, 'missing_config', '请在服务端配置有效的 OPENAI_BASE_URL、OPENAI_API_KEY 和 OPENAI_MODEL，然后重启服务。')
+  }
+  const headers = { ...config.extraHeaders, Authorization: `Bearer ${config.apiKey}` }
+  const raw = await forwardJson({
+    url: config.chatUrl, provider: '模型服务', signal, timeoutMs: config.timeoutMs, maxBytes: 512 * 1024, headers,
+    body: {
+      model: config.model, stream: false, max_tokens: 1536,
+      messages,
+    },
+  })
+  let content
+  try {
+    const reply = JSON.parse(raw.toString('utf8'))
+    content = reply.choices?.[0]?.message?.content
+  } catch { /* The user receives the same safe error for malformed and empty replies. */ }
+  if (typeof content !== 'string' || !content.trim()) {
+    throw new ApiError(502, 'invalid_reply', '模型服务未返回有效的文字回复，请重新发送。')
+  }
+  return { content: content.trim() }
+}
+
+async function synthesize(body, config, signal) {
+  const text = validatedText(body.text, MAX_TEXT_CHARS)
+  if (!config.piperUrl) throw new ApiError(503, 'voice_unconfigured', '请在服务端配置有效的 PIPER_URL 并启动 Piper，或使用浏览器朗读。')
+  const audio = await forwardJson({
+    url: config.piperUrl, provider: 'Piper', body: { text }, signal, timeoutMs: 120_000, maxBytes: 48 * 1024 * 1024,
+  })
+  // Piper's Flask server can return a WAV with a generic HTTP content type.
+  if (audio.length < 44 || audio.toString('ascii', 0, 4) !== 'RIFF' || audio.toString('ascii', 8, 12) !== 'WAVE') {
+    throw new ApiError(502, 'invalid_audio', 'Piper 未返回有效的 WAV 音频，请检查语音模型。')
+  }
+  return audio
+}
+
+export function createChatApiHandler(env = {}) {
+  const config = getConfig(env)
+  const bindHost = env.HOST?.trim() || '127.0.0.1'
+  return async function apiHandler(req, res, next) {
+    const connection = new AbortController()
+    const disconnected = () => connection.abort()
+    try {
+      const path = requestPath(req.url)
+      if (!path.startsWith('/api/') && path !== '/api') {
+        if (typeof next === 'function') return next()
+        throw new ApiError(404, 'not_found', '接口不存在。')
+      }
+      if (!sameOrigin(req, bindHost)) throw new ApiError(403, 'origin_forbidden', '仅允许当前页面访问此接口。')
+      const isHealth = path === '/api/health'
+      if (!isHealth && path !== '/api/chat' && path !== '/api/tts') throw new ApiError(404, 'not_found', '接口不存在。')
+      if (req.method !== (isHealth ? 'GET' : 'POST')) {
+        res.setHeader('Allow', isHealth ? 'GET' : 'POST')
+        throw new ApiError(405, 'method_not_allowed', '此接口不支持该请求方法。')
+      }
+      if (isHealth) {
+        return json(res, 200, { ok: true, provider: 'openai-compatible', model: config.model, configured: Boolean(config.chatUrl && config.apiKey && config.model), tts: config.hasPiper ? 'piper' : 'browser' })
+      }
+      res.once('close', disconnected)
+      const body = await readJsonBody(req)
+      if (path === '/api/chat') return json(res, 200, await chatReply(body, config, connection.signal))
+      const wav = await synthesize(body, config, connection.signal)
+      res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': wav.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+      res.end(wav)
+    } catch (error) {
+      if (res.destroyed || connection.signal.aborted) return
+      req.resume()
+      const failure = error instanceof ApiError ? error : new ApiError(500, 'internal_error', '服务暂时不可用，请稍后再试。')
+      json(res, failure.status, { error: { code: failure.code, message: failure.message } })
+    } finally {
+      res.off('close', disconnected)
+    }
+  }
+}

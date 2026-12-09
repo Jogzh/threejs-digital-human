@@ -4,3 +4,7 @@ dist/
 *.local
 .vscode/
 .idea/
+.env
+.env.*
+!.env.example
+.voice/

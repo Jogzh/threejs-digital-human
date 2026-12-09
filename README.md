@@ -1,10 +1,64 @@
-# Three.js Digital Human
+# Luma Studio · 数字人对话
 
-Three.js 数字人项目仓库，当前完成基础仓库初始化，后续用于承载数字人角色、表情、动作和交互能力。
+在网页里输入文字，Luma 会记住本轮对话的上下文，用中文回答并朗读回复。React 负责对话界面，Three.js 绘制可拖动旋转的卡通角色。待机、思考和播放语音各有动作，嘴型随播放状态变化。
 
-## 规划方向
+## 本地运行
 
-- Three.js 场景与渲染基础
-- 数字人模型和材质
-- 表情、动作与镜头控制
-- 语音和实时交互能力
+使用 Node.js 22.12 或更高版本。首次检出仓库时安装前端依赖，并创建本地配置。
+
+```sh
+npm ci
+cp -n .env.example .env.local
+```
+
+在 `.env.local` 中设置 `OPENAI_BASE_URL`、`OPENAI_API_KEY` 和 `OPENAI_MODEL`。填写服务商提供的 API 根地址（含版本路径）和模型 ID。服务端会在根地址后追加 `/chat/completions`。
+
+```sh
+npm run dev
+```
+
+打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。输入文字后按 Enter 发送，Shift + Enter 换行。可以取消生成、重试失败的提问、重听单条回复或开启新对话。页面保留当前会话，向模型服务发送最近 12 轮已完成问答和本次提问。刷新页面会清空会话。
+
+## 中文语音
+
+Piper 在本机 CPU 上合成中文 WAV。首次使用需要 Bash、curl、Python（本机已验证 3.11）以及可访问 PyPI 和 Hugging Face 的网络。在一个单独的终端运行以下命令，使用期间保持运行。
+
+```sh
+npm run voice
+```
+
+脚本创建 `.voice/venv`，安装 `piper-tts[http]` 1.4.2，下载并缓存中文声线 `zh_CN-huayan-medium`（模型约 63 MB）。在 `.env.local` 设置 `PIPER_URL=http://127.0.0.1:5000` 并重启网页服务。点击角色旁的「试听声音」即可单独测试语音，关闭「自动朗读回复」后仍可手动朗读。
+
+Piper 未配置时，页面使用浏览器及操作系统提供的中文语音。Piper 连接失败时也会尝试系统朗读。可用声线随设备而异，浏览器限制自动播放时可点击「朗读」。如 5000 端口已被占用，可用 `PIPER_PORT=5001 npm run voice` 并相应调整 `PIPER_URL`。
+
+Piper 引擎使用 GPL-3.0 许可证。Huayan 模型卡将训练数据的许可标为 Unknown。模型下载在本机完成。[Piper 项目](https://github.com/OHF-Voice/piper1-gpl) · [HTTP 接口](https://github.com/OHF-Voice/piper1-gpl/blob/v1.4.2/docs/API_HTTP.md) · [Huayan 模型卡](https://huggingface.co/rhasspy/piper-voices/blob/main/zh/zh_CN/huayan/medium/MODEL_CARD)
+
+## 服务端配置
+
+配置优先级从高到低为 `.env.local`、进程环境变量、`.env`。修改配置后重启服务。浏览器通过同源 `/api` 调用服务端。凭据仅由 Node 读取，本地 `.env*` 和 `.voice/` 已加入 Git 忽略规则，仓库提供可复制的 `.env.example`。
+
+| 变量 | 用途 |
+| --- | --- |
+| `OPENAI_BASE_URL` | OpenAI 兼容服务的 API 根地址 |
+| `OPENAI_API_KEY` | 服务端发送的 Bearer 凭据 |
+| `OPENAI_MODEL` | 服务商提供的模型 ID，必填 |
+| `OPENAI_EXTRA_HEADERS` | 可选，自定义网关请求头，使用字符串键值对组成的 JSON 对象 |
+| `OPENAI_SYSTEM_PROMPT` | 可选，自定义角色的系统提示 |
+| `OPENAI_TIMEOUT_MS` | 模型请求超时，默认 60000 毫秒 |
+| `PIPER_URL` | 服务端访问的 Piper HTTP 地址，留空时使用系统语音 |
+| `PORT` | 构建预览和生产服务端口，默认 4173 |
+
+## 构建与验证
+
+```sh
+npm run build
+npm start
+```
+
+打开 [http://127.0.0.1:4173](http://127.0.0.1:4173)。生产服务、`npm run preview` 和开发服务器都提供以下接口。
+
+| 接口 | 输入与输出 |
+| --- | --- |
+| `GET /api/health` | 返回模型名、凭据是否已配置以及所选语音引擎 |
+| `POST /api/chat` | 接收 `{ "messages": [{ "role": "user", "content": "你好" }] }`，返回 `{ "content": "…" }` |
+| `POST /api/tts` | 接收 `{ "text": "你好，我是 Luma。" }`，返回 `audio/wav` |
