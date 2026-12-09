@@ -153,7 +153,7 @@ svg { flex-shrink: 0; }
   .panels { grid-template-columns: 1fr; gap: 14px; }
   .card { border-radius: 17px; }
   .avatar-panel { height: auto; padding: 7px; }
-  .portrait { flex: none; height: clamp(195px, 28svh, 295px); border-radius: 11px; }
+  .portrait { flex: none; height: clamp(250px, 37svh, 325px); border-radius: 11px; }
   .identity { padding: 11px 7px 10px; }
   .identity h2 { font-size: 27px; }
   .voice-panel { padding: 8px 7px 3px; }

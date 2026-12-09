@@ -8,8 +8,8 @@
   cursor: grab;
   user-select: none;
   background:
-    radial-gradient(ellipse at 41% 33%, #f5eafa 0%, transparent 54%),
-    linear-gradient(150deg, #eadcf4 2%, #e4d3f3 53%, #ceb5e5 100%);
+    radial-gradient(ellipse at 46% 35%, #fcfafb 0%, transparent 65%),
+    linear-gradient(145deg, #edeaf2 0%, #e6e3ec 65%, #d8d4e2 100%);
 }
 
 .avatar-viewport:active { cursor: grabbing; }
@@ -17,7 +17,7 @@
 .avatar-viewport:focus-visible { outline: 2px solid #7962ae; outline-offset: -3px; }
 .avatar-viewport .avatar-render { position: absolute !important; inset: 0; }
 .avatar-viewport canvas { display: block; touch-action: pan-y; }
-.avatar-poster { position: absolute; inset: 0; background-position: bottom center; background-repeat: no-repeat; background-size: auto 100%; }
+.avatar-poster { position: absolute; inset: 0; background-position: bottom center; background-repeat: no-repeat; background-size: contain; }
 .avatar-viewport[data-static] ~ :is(.view-label, .rotate-hint) { display: none; }
 .avatar-static-indicator {
   position: absolute;
