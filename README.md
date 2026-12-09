@@ -21,15 +21,21 @@ npm run dev
 
 ## 中文语音
 
+服务端默认通过 Edge TTS 合成中文 MP3，使用 `zh-CN-YunxiaNeural` 云夏男声，不需要 API Key。语音请求由 Node 服务端发出，浏览器只接收音频。
+
+如果 Edge TTS 暂时不可用，页面会回退到浏览器系统语音。Edge TTS 使用在线朗读接口，适合本地开发和演示。需要稳定的商用 SLA 时，请替换为官方语音服务。
+
+### 切换到 Piper
+
 Piper 在本机 CPU 上合成中文 WAV。首次使用需要 Bash、curl、Python（本机已验证 3.11）以及可访问 PyPI 和 Hugging Face 的网络。在一个单独的终端运行以下命令，使用期间保持运行。
 
 ```sh
 npm run voice
 ```
 
-脚本创建 `.voice/venv`，安装 `piper-tts[http]` 1.4.2，下载并缓存中文声线 `zh_CN-huayan-medium`（模型约 63 MB）。在 `.env.local` 设置 `PIPER_URL=http://127.0.0.1:5000` 并重启网页服务。点击角色旁的「试听声音」即可单独测试语音，关闭「自动朗读回复」后仍可手动朗读。
+脚本创建 `.voice/venv`，安装 `piper-tts[http]` 1.4.2，下载并缓存中文声线 `zh_CN-huayan-medium`（模型约 63 MB）。在 `.env.local` 设置 `TTS_PROVIDER=piper` 和 `PIPER_URL=http://127.0.0.1:5000`，然后重启网页服务。点击角色旁的「试听声音」即可单独测试语音，关闭「自动朗读回复」后仍可手动朗读。
 
-Piper 未配置时，页面使用浏览器及操作系统提供的中文语音。Piper 连接失败时也会尝试系统朗读。可用声线随设备而异，浏览器限制自动播放时可点击「朗读」。如 5000 端口已被占用，可用 `PIPER_PORT=5001 npm run voice` 并相应调整 `PIPER_URL`。
+Edge TTS 连接失败时，页面会尝试浏览器及操作系统提供的中文语音。可用声线随设备而异，浏览器限制自动播放时可点击「朗读」。如 5000 端口已被占用，可用 `PIPER_PORT=5001 npm run voice` 并相应调整 `PIPER_URL`。
 
 Piper 引擎使用 GPL-3.0 许可证。Huayan 模型卡将训练数据的许可标为 Unknown。模型下载在本机完成。[Piper 项目](https://github.com/OHF-Voice/piper1-gpl) · [HTTP 接口](https://github.com/OHF-Voice/piper1-gpl/blob/v1.4.2/docs/API_HTTP.md) · [Huayan 模型卡](https://huggingface.co/rhasspy/piper-voices/blob/main/zh/zh_CN/huayan/medium/MODEL_CARD)
 
@@ -45,7 +51,8 @@ Piper 引擎使用 GPL-3.0 许可证。Huayan 模型卡将训练数据的许可�
 | `OPENAI_EXTRA_HEADERS` | 可选，自定义网关请求头，使用字符串键值对组成的 JSON 对象 |
 | `OPENAI_SYSTEM_PROMPT` | 可选，自定义角色的系统提示 |
 | `OPENAI_TIMEOUT_MS` | 模型请求超时，默认 60000 毫秒 |
-| `PIPER_URL` | 服务端访问的 Piper HTTP 地址，留空时使用系统语音 |
+| `TTS_PROVIDER` | 语音服务，默认 `edge`，也可设置为 `piper` |
+| `PIPER_URL` | `TTS_PROVIDER=piper` 时服务端访问的 Piper HTTP 地址 |
 | `PORT` | 构建预览和生产服务端口，默认 4173 |
 
 ## 构建与验证
@@ -61,4 +68,4 @@ npm start
 | --- | --- |
 | `GET /api/health` | 返回模型名、凭据是否已配置以及所选语音引擎 |
 | `POST /api/chat` | 接收 `{ "messages": [{ "role": "user", "content": "你好" }] }`，返回 `{ "content": "…" }` |
-| `POST /api/tts` | 接收 `{ "text": "你好，我是 Luma。" }`，返回 `audio/wav` |
+| `POST /api/tts` | 接收 `{ "text": "你好，我是 Luma。" }`，返回 `audio/mpeg` 或 `audio/wav` |

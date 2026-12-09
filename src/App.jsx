@@ -35,13 +35,14 @@ function modelLabel(service) {
   return service.model
 }
 
-function AvatarPanel({ thinking, voice, usePiper }) {
+function AvatarPanel({ thinking, voice, voiceProvider }) {
   const { active, supported } = voice
   const speaking = Boolean(active?.playing)
   let state = '等待消息'
   if (thinking) state = '正在思考'
   if (active) state = speaking ? '正在说话' : '正在准备语音'
-  const engine = (active?.engine ?? (usePiper ? 'piper' : 'browser')) === 'piper' ? 'Piper · 中文' : '浏览器语音'
+  const selectedEngine = active?.engine ?? voiceProvider
+  const engine = selectedEngine === 'edge' ? 'Edge TTS · 云夏' : selectedEngine === 'piper' ? 'Piper · 中文' : '浏览器语音'
   const testing = active?.id === 'sample'
 
   return (
@@ -69,8 +70,8 @@ function AvatarPanel({ thinking, voice, usePiper }) {
 
 export default function App() {
   const service = useService()
-  const usePiper = service?.tts === 'piper'
-  const voice = useReplyVoice(usePiper)
+  const voiceProvider = service?.tts === 'edge' || service?.tts === 'piper' ? service.tts : 'browser'
+  const voice = useReplyVoice(voiceProvider)
   const chat = useConversation({ onSend: voice.stop, onReply: voice.readReply })
 
   return (
@@ -87,7 +88,7 @@ export default function App() {
           <p>输入文字，听 Luma 用声音回答。</p>
         </div>
         <div className="panels">
-          <AvatarPanel voice={voice} thinking={chat.pendingId !== null} usePiper={usePiper} />
+          <AvatarPanel voice={voice} thinking={chat.pendingId !== null} voiceProvider={voiceProvider} />
           <ChatPanel chat={chat} voice={voice} />
         </div>
         <footer className="page-foot"><LockKeyhole size={13} />对话保留在当前页面，刷新后清空。</footer>

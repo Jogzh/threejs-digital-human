@@ -1,6 +1,11 @@
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts'
+
 const DEFAULT_PROMPT = '你是 Luma，一个友好、善于倾听的数字人伙伴。默认用自然的中文交流，通常用一到三个短段落回答，适合直接朗读。'
 const MAX_BODY_BYTES = 1024 * 1024
 const MAX_TEXT_CHARS = 8000
+const MAX_AUDIO_BYTES = 48 * 1024 * 1024
+const EDGE_VOICE = 'zh-CN-YunxiaNeural'
+const EDGE_OUTPUT_FORMAT = OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
 class ApiError extends Error {
@@ -26,6 +31,8 @@ function getConfig(env) {
   }
   const base = httpUrl(env.OPENAI_BASE_URL?.trim())
   const timeout = Number(env.OPENAI_TIMEOUT_MS)
+  const ttsProvider = env.TTS_PROVIDER?.trim().toLowerCase() || 'edge'
+  if (!['edge', 'piper'].includes(ttsProvider)) throw new Error('TTS_PROVIDER 仅支持 edge 或 piper。')
   return {
     chatUrl: base && !base.search ? `${base.href.replace(/\/+$/, '')}/chat/completions` : null,
     apiKey: env.OPENAI_API_KEY?.trim(),
@@ -33,8 +40,8 @@ function getConfig(env) {
     systemPrompt: env.OPENAI_SYSTEM_PROMPT?.trim() || DEFAULT_PROMPT,
     extraHeaders,
     timeoutMs: Number.isInteger(timeout) && timeout > 0 ? Math.min(timeout, 180_000) : 60_000,
+    ttsProvider,
     piperUrl: httpUrl(env.PIPER_URL?.trim()),
-    hasPiper: Boolean(env.PIPER_URL?.trim()),
   }
 }
 
@@ -176,17 +183,48 @@ async function chatReply(body, config, signal) {
   return { content: content.trim() }
 }
 
+async function synthesizeEdge(text, signal) {
+  const tts = new MsEdgeTTS({ connectionTimeoutMs: 10_000, synthesisTimeoutMs: 120_000 })
+  let audioStream
+  const chunks = []
+  let size = 0
+  const abort = () => audioStream?.destroy()
+  try {
+    await tts.setMetadata(EDGE_VOICE, EDGE_OUTPUT_FORMAT)
+    if (signal.aborted) throw new Error('语音请求已取消。')
+    audioStream = tts.toStream(text).audioStream
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+    for await (const chunk of audioStream) {
+      if (signal.aborted) throw new Error('语音请求已取消。')
+      size += chunk.length
+      if (size > MAX_AUDIO_BYTES) throw new ApiError(502, 'response_too_large', 'Edge TTS 返回的音频过大。')
+      chunks.push(Buffer.from(chunk))
+    }
+    if (!size) throw new Error('Edge TTS 未返回音频。')
+    return { audio: Buffer.concat(chunks, size), contentType: 'audio/mpeg' }
+  } catch (error) {
+    if (error instanceof ApiError || signal.aborted) throw error
+    throw new ApiError(502, 'tts_unavailable', 'Edge TTS 暂时无法合成语音，请稍后重试。')
+  } finally {
+    signal.removeEventListener('abort', abort)
+    audioStream?.destroy()
+    tts.close()
+  }
+}
+
 async function synthesize(body, config, signal) {
   const text = validatedText(body.text, MAX_TEXT_CHARS)
+  if (config.ttsProvider === 'edge') return synthesizeEdge(text, signal)
   if (!config.piperUrl) throw new ApiError(503, 'voice_unconfigured', '请在服务端配置有效的 PIPER_URL 并启动 Piper，或使用浏览器朗读。')
   const audio = await forwardJson({
-    url: config.piperUrl, provider: 'Piper', body: { text }, signal, timeoutMs: 120_000, maxBytes: 48 * 1024 * 1024,
+    url: config.piperUrl, provider: 'Piper', body: { text }, signal, timeoutMs: 120_000, maxBytes: MAX_AUDIO_BYTES,
   })
   // Piper's Flask server can return a WAV with a generic HTTP content type.
   if (audio.length < 44 || audio.toString('ascii', 0, 4) !== 'RIFF' || audio.toString('ascii', 8, 12) !== 'WAVE') {
     throw new ApiError(502, 'invalid_audio', 'Piper 未返回有效的 WAV 音频，请检查语音模型。')
   }
-  return audio
+  return { audio, contentType: 'audio/wav' }
 }
 
 export function createChatApiHandler(env = {}) {
@@ -209,14 +247,14 @@ export function createChatApiHandler(env = {}) {
         throw new ApiError(405, 'method_not_allowed', '此接口不支持该请求方法。')
       }
       if (isHealth) {
-        return json(res, 200, { ok: true, provider: 'openai-compatible', model: config.model, configured: Boolean(config.chatUrl && config.apiKey && config.model), tts: config.hasPiper ? 'piper' : 'browser' })
+        return json(res, 200, { ok: true, provider: 'openai-compatible', model: config.model, configured: Boolean(config.chatUrl && config.apiKey && config.model), tts: config.ttsProvider })
       }
       res.once('close', disconnected)
       const body = await readJsonBody(req)
       if (path === '/api/chat') return json(res, 200, await chatReply(body, config, connection.signal))
-      const wav = await synthesize(body, config, connection.signal)
-      res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': wav.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
-      res.end(wav)
+      const { audio, contentType } = await synthesize(body, config, connection.signal)
+      res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': audio.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+      res.end(audio)
     } catch (error) {
       if (res.destroyed || connection.signal.aborted) return
       req.resume()

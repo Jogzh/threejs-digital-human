@@ -17,6 +17,7 @@
     "@fontsource-variable/dm-sans": "^5.2.0",
     "@react-three/fiber": "^8.17.10",
     "lucide-react": "^0.468.0",
+    "msedge-tts": "2.1.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "three": "^0.171.0"

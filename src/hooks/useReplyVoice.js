@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { canSpeak, speakText } from '../lib/speech'
 
-export function useReplyVoice(usePiper) {
+export function useReplyVoice(voiceProvider) {
   const current = useRef(null)
   const auto = useRef(true)
   const [automatic, setAutomatic] = useState(true)
   const [active, setActive] = useState(null)
   const [error, setError] = useState('')
-  const supported = canSpeak(usePiper)
+  const useServerVoice = voiceProvider === 'edge' || voiceProvider === 'piper'
+  const supported = canSpeak(useServerVoice)
 
   useEffect(() => () => {
     current.current?.controller.abort()
@@ -30,7 +31,8 @@ export function useReplyVoice(usePiper) {
     setActive({ id, playing: false })
     try {
       await speakText(text, {
-        usePiper,
+        useServerVoice,
+        engine: voiceProvider,
         signal: controller.signal,
         onStart: engine => {
           if (!controller.signal.aborted) setActive({ id, playing: true, engine })
