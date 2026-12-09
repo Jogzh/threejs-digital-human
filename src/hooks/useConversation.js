@@ -25,7 +25,7 @@ export function useConversation({ onSend, onReply }) {
     const controller = new AbortController()
     const id = retryId ?? ++nextId.current
     request.current = controller
-    onSend()
+    onSend(prompt)
     setPendingId(id)
     if (retryId === null) {
       setTurns(current => [...current, { id, prompt, sentAt: Date.now() }])

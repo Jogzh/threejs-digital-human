@@ -1,7 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Box, Headphones, Info, LockKeyhole, MoveHorizontal, Play, Square } from 'lucide-react'
 import ChatPanel, { Wave } from './components/ChatPanel'
+import AvatarActions from './components/AvatarActions'
+import { matchAvatarAction } from './avatar/actions'
 import { useConversation } from './hooks/useConversation'
+import { useAvatarActions } from './hooks/useAvatarActions'
 import { useReplyVoice } from './hooks/useReplyVoice'
 
 const AvatarScene = lazy(() => import('./components/AvatarScene'))
@@ -35,10 +38,11 @@ function modelLabel(service) {
   return service.model
 }
 
-function AvatarPanel({ thinking, voice, voiceProvider }) {
+function AvatarPanel({ thinking, voice, voiceProvider, actions }) {
   const { active, supported } = voice
+  const gesture = actions.playback?.action
   const speaking = Boolean(active?.playing)
-  let state = '等待消息'
+  let state = gesture?.label ?? '等待消息'
   if (thinking) state = '正在思考'
   if (active) state = speaking ? '正在说话' : '正在准备语音'
   const selectedEngine = active?.engine ?? voiceProvider
@@ -49,15 +53,17 @@ function AvatarPanel({ thinking, voice, voiceProvider }) {
     <section className="avatar-panel card" aria-label="数字人 Luma">
       <div className="portrait">
         <Suspense fallback={<div className="portrait-loading" role="status">正在载入数字人…</div>}>
-          <AvatarScene talking={speaking} thinking={thinking && !speaking} />
+          <AvatarScene talking={speaking} thinking={thinking && !speaking} playback={actions.playback}
+            ready={actions.ready} onReady={actions.setReady} />
         </Suspense>
         <span className="view-label"><Box size={13} />3D 视窗</span>
         <span className="rotate-hint"><MoveHorizontal size={14} />拖动旋转</span>
       </div>
       <div className="identity">
-        <div className="identity-title"><h2>Luma</h2><span className={`presence ${active || thinking ? 'busy' : ''}`} role="status"><i />{state}</span></div>
+        <div className="identity-title"><h2>Luma</h2><span className={`presence ${active || thinking || gesture ? 'busy' : ''}`} role="status"><i />{state}</span></div>
         {supported && <button className="sample" onClick={() => voice.play('sample', introduction)}>{testing ? <Square size={12} /> : <Play size={13} fill="currentColor" />}{testing ? '停止试听' : '试听声音'}</button>}
       </div>
+      {actions.ready && <AvatarActions activeId={gesture?.id} onAction={actions.play} />}
       <div className="voice-panel">
         <div className="voice-icon"><Headphones size={20} strokeWidth={1.7} /></div>
         <div className="voice-label"><strong id="auto-label">自动朗读回复</strong><small>{supported ? engine : '当前浏览器无法朗读'}</small></div>
@@ -72,7 +78,14 @@ export default function App() {
   const service = useService()
   const voiceProvider = service?.tts === 'edge' || service?.tts === 'piper' ? service.tts : 'browser'
   const voice = useReplyVoice(voiceProvider)
-  const chat = useConversation({ onSend: voice.stop, onReply: voice.readReply })
+  const actions = useAvatarActions()
+  const chat = useConversation({
+    onSend(prompt) {
+      voice.stop()
+      actions.play(matchAvatarAction(prompt))
+    },
+    onReply: voice.readReply,
+  })
 
   return (
     <div className="studio">
@@ -88,7 +101,7 @@ export default function App() {
           <p>输入文字，听 Luma 用声音回答。</p>
         </div>
         <div className="panels">
-          <AvatarPanel voice={voice} thinking={chat.pendingId !== null} voiceProvider={voiceProvider} />
+          <AvatarPanel actions={actions} voice={voice} thinking={chat.pendingId !== null} voiceProvider={voiceProvider} />
           <ChatPanel chat={chat} voice={voice} />
         </div>
         <footer className="page-foot"><LockKeyhole size={13} />对话保留在当前页面，刷新后清空。</footer>

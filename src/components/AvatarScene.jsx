@@ -25,12 +25,13 @@ class PortraitBoundary extends Component {
   render() { return this.state.failed ? null : this.props.children }
 }
 
-function Studio({ yaw, talking, thinking, reducedMotion, onReady, onContextLost }) {
+function Studio({ yaw, talking, thinking, playback, reducedMotion, onReady, onContextLost }) {
   const turntable = useRef(null)
   const { camera, gl, size, invalidate } = useThree()
   useLayoutEffect(() => {
     const aspect = size.width / Math.max(1, size.height)
-    const height = Math.max(4.93, 2.82 / Math.max(0.01, aspect))
+    // Luma's outstretched hands span up to 5.53 units during a gesture.
+    const height = Math.max(4.93, 5.8 / Math.max(0.01, aspect))
     const centerY = height / 2 - 2.56
     camera.zoom = size.height / height
     camera.position.set(0, centerY, 7)
@@ -53,16 +54,15 @@ function Studio({ yaw, talking, thinking, reducedMotion, onReady, onContextLost 
       <directionalLight position={[3, 2, -3]} intensity={0.48} color="#efeaff" />
       <group ref={turntable}>
         <Suspense fallback={null}>
-          <LumaPortrait talking={talking} thinking={thinking} reducedMotion={reducedMotion} onReady={onReady} />
+          <LumaPortrait talking={talking} thinking={thinking} playback={playback} reducedMotion={reducedMotion} onReady={onReady} />
         </Suspense>
       </group>
     </>
   )
 }
 
-export default function AvatarScene({ talking = false, thinking = false }) {
+export default function AvatarScene({ talking = false, thinking = false, playback, ready, onReady }) {
   const [available, setAvailable] = useState(supportsWebGL)
-  const [ready, setReady] = useState(false)
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [visible, setVisible] = useState(true)
   const viewport = useRef(null)
@@ -118,7 +118,7 @@ export default function AvatarScene({ talking = false, thinking = false }) {
             gl={{ antialias: true, alpha: true, powerPreference: 'low-power' }}
             frameloop={reducedMotion || !visible ? 'demand' : 'always'}
             onCreated={(state) => { invalidate.current = state.invalidate }}>
-            <Studio yaw={yaw} thinking={thinking} talking={talking} reducedMotion={reducedMotion} onReady={setReady} onContextLost={() => setAvailable(false)} />
+            <Studio yaw={yaw} thinking={thinking} talking={talking} playback={playback} reducedMotion={reducedMotion} onReady={onReady} onContextLost={() => setAvailable(false)} />
           </Canvas>
         </PortraitBoundary>
       )}
