@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { Box, Headphones, Info, LockKeyhole, MoveHorizontal, Play, Square } from 'lucide-react'
+import { ArrowUpRight, Box, Headphones, Info, LockKeyhole, MoveHorizontal, PawPrint, Play, Square } from 'lucide-react'
 import ChatPanel, { Wave } from './components/ChatPanel'
 import AvatarActions from './components/AvatarActions'
 import { matchAvatarAction } from './avatar/actions'
@@ -116,8 +116,13 @@ export default function App() {
       </header>
       <main className="workspace">
         <div className="page-heading">
-          <h1>数字人对话<span className="heading-dot" aria-hidden="true" /></h1>
-          <p>输入文字，听 Luma 用声音回答。</p>
+          <div>
+            <h1>数字人对话<span className="heading-dot" aria-hidden="true" /></h1>
+            <p>输入文字，听 Luma 用声音回答。</p>
+          </div>
+          <a className="pet-page-link" href="/dsh-pet/" target="_blank" rel="noopener" aria-label="在新标签页打开 DSH 桌宠">
+            <PawPrint size={15} />DSH 桌宠<ArrowUpRight size={14} />
+          </a>
         </div>
         <div className="panels">
           <AvatarPanel actions={actions} voice={voice} thinking={chat.pendingId !== null} voiceProvider={voiceProvider} />

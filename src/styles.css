@@ -47,7 +47,9 @@ svg { flex-shrink: 0; }
 .model-status.configured i { background: #41906d; }
 
 .workspace { padding: 33px 0 16px; }
-.page-heading { margin-bottom: 22px; }
+.page-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
+.pet-page-link { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; padding: 8px 10px; border: 1px solid #d9e2e5; border-radius: 10px; color: #355b72; background: #f3f8f9; text-decoration: none; font-size: 12px; font-weight: 600; }
+.pet-page-link:hover { background: #e7f1f4; }
 .page-heading h1 { display: flex; align-items: baseline; gap: 8px; font-size: clamp(30px, 3.1vw, 44px); font-weight: 700; line-height: 1.25; letter-spacing: -.045em; }
 .heading-dot { width: 9px; height: 9px; border-radius: 50%; background: #9f83d9; }
 .page-heading p { margin-top: 7px; color: var(--muted); font-size: 14px; }

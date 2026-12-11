@@ -7,16 +7,21 @@ import { loadServerEnv } from './server/env.js'
 const root = fileURLToPath(new URL('.', import.meta.url))
 const env = loadServerEnv(root)
 
-function installApi(server, host) {
+function installMiddleware(server, host) {
   const bindHost = host === true ? '0.0.0.0' : host
-  server.middlewares.use(createChatApiHandler({ ...env, HOST: bindHost }))
+  const api = createChatApiHandler({ ...env, HOST: bindHost })
+  server.middlewares.use((req, res, next) => {
+    req.url = req.url.replace(/^\/dsh-pet(?=\?|$)/, '/dsh-pet/')
+    return api(req, res, next)
+  })
 }
 
 export default defineConfig({
+  build: { rollupOptions: { input: { luma: `${root}index.html`, pet: `${root}dsh-pet/index.html` } } },
   plugins: [react(), {
     name: 'luma-api',
-    configureServer(server) { installApi(server, server.config.server.host) },
-    configurePreviewServer(server) { installApi(server, server.config.preview.host) },
+    configureServer(server) { installMiddleware(server, server.config.server.host) },
+    configurePreviewServer(server) { installMiddleware(server, server.config.preview.host) },
   }],
   server: {
     host: env.HOST || '127.0.0.1',

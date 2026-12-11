@@ -24,11 +24,21 @@ const mimeTypes = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.wav': 'audio/wav',
+  '.mp4': 'video/mp4',
 }
 
 function plain(res, status, message) {
   res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
   res.end(message)
+}
+
+// WebKit requests byte ranges even for short local movies.
+function videoRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header || '')
+  if (!match || (!match[1] && !match[2])) return null
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]))
+  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1
+  return start <= end ? { start, end } : false
 }
 
 async function servePage(req, res) {
@@ -39,18 +49,28 @@ async function servePage(req, res) {
   const pathname = requestPath(req.url)
   if (pathname.split('/').some((item) => item.startsWith('.'))) return plain(res, 404, '资源不存在。')
   try {
-    const file = await realpath(join(dist, pathname === '/' ? 'index.html' : pathname))
+    const page = pathname === '/dsh-pet' || pathname === '/dsh-pet/' ? 'dsh-pet/index.html' : pathname
+    const file = await realpath(join(dist, page === '/' ? 'index.html' : page))
     if (!file.startsWith(dist + sep)) return plain(res, 404, '资源不存在。')
     const info = await stat(file)
     if (!info.isFile()) return plain(res, 404, '资源不存在。')
-    res.writeHead(200, {
+    const isMovie = extname(file) === '.mp4'
+    const range = isMovie ? videoRange(req.headers.range, info.size) : null
+    if (isMovie) res.setHeader('Accept-Ranges', 'bytes')
+    if (range === false) {
+      res.setHeader('Content-Range', `bytes */${info.size}`)
+      res.writeHead(416)
+      return res.end()
+    }
+    if (range) res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${info.size}`)
+    res.writeHead(range ? 206 : 200, {
       'Content-Type': mimeTypes[extname(file)] || 'application/octet-stream',
-      'Content-Length': info.size,
+      'Content-Length': range ? range.end - range.start + 1 : info.size,
       'Cache-Control': pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
       'X-Content-Type-Options': 'nosniff',
     })
     if (req.method === 'HEAD') return res.end()
-    await pipeline(createReadStream(file), res)
+    await pipeline(createReadStream(file, range || undefined), res)
   } catch (error) {
     if (res.destroyed || res.headersSent) return
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {

@@ -19,6 +19,14 @@ npm run dev
 
 打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。输入文字后按 Enter 发送，Shift + Enter 换行。取消回复会同时停止生成和本轮的自动朗读，已收到的文字留在界面上，可点击「重试」。页面保留当前会话，向模型服务发送最近 12 轮已完成问答和本次提问。刷新页面会清空会话。
 
+## DSH 桌宠
+
+从首页的「DSH 桌宠」可以打开独立宠物页，也可以直接访问 [/dsh-pet/](http://127.0.0.1:5173/dsh-pet/)。蓝色大肥鱼有 115 段原版动作，可分类点播、点按回应、拖动、入睡和叫醒。页面按需读取项目自带的素材。
+
+动画取自 PC2005-cloud 的 dsh-pet `403ace1`。原型「溟月」由上善无形创作，女仆鲸鱼娘由 ZipZipPipe 设计。项目将动画转码为含透明度遮罩的 MP4，并从中提取预览图。形象与衍生素材按 CC BY-NC-SA 4.0 署名、非商业使用并以相同方式共享。[上游仓库与授权说明](https://github.com/PC2005-cloud/dsh-pet/tree/403ace1c6c0ccede536a9212ac925288940c5839#许可) · [原型作者](https://space.bilibili.com/4456176) · [形象设计](https://space.bilibili.com/4168597) · [形象许可](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)
+
+需要重新导入时，准备 FFmpeg（含 libvpx 和 libx264）、Python 3 和 Pillow，在本项目运行 `python3 scripts/import-dsh-pet.py /path/to/dsh-pet`，参数指向上述版本的上游仓库根目录。
+
 ## 角色互动
 
 在 Luma 下方的「互动动作」中可以让角色挥手打招呼、点头、摇头、举手欢呼或眨眼。点击同一动作会重新播放，点击其他动作会立即切换。发消息说「你好，Luma！」或「请点点头」也会触发对应动作，并照常获得对话回复。启用系统的「减少动态效果」后，Luma 会短暂展示动作的代表姿势。
