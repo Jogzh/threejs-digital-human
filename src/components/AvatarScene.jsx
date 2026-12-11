@@ -25,20 +25,21 @@ class PortraitBoundary extends Component {
   render() { return this.state.failed ? null : this.props.children }
 }
 
-function Studio({ yaw, talking, thinking, playback, reducedMotion, onReady, onContextLost }) {
+function Studio({ yaw, talking, thinking, playback, closeUp, facePlayback, reducedMotion, onReady, onContextLost }) {
   const turntable = useRef(null)
   const { camera, gl, size, invalidate } = useThree()
   useLayoutEffect(() => {
     const aspect = size.width / Math.max(1, size.height)
     // Luma's outstretched hands span up to 5.53 units during a gesture.
-    const height = Math.max(4.93, 5.8 / Math.max(0.01, aspect))
-    const centerY = height / 2 - 2.56
+    const width = closeUp ? 2.25 : 5.8
+    const height = Math.max(closeUp ? 2.52 : 4.93, width / Math.max(0.01, aspect))
+    const centerY = closeUp ? 1.01 : height / 2 - 2.56
     camera.zoom = size.height / height
     camera.position.set(0, centerY, 7)
     camera.lookAt(0, centerY, 0)
     camera.updateProjectionMatrix()
     invalidate()
-  }, [camera, size.width, size.height, invalidate])
+  }, [camera, size.width, size.height, closeUp, invalidate])
   useEffect(() => {
     const canvas = gl.domElement
     canvas.addEventListener('webglcontextlost', onContextLost)
@@ -54,14 +55,15 @@ function Studio({ yaw, talking, thinking, playback, reducedMotion, onReady, onCo
       <directionalLight position={[3, 2, -3]} intensity={0.48} color="#efeaff" />
       <group ref={turntable}>
         <Suspense fallback={null}>
-          <LumaPortrait talking={talking} thinking={thinking} playback={playback} reducedMotion={reducedMotion} onReady={onReady} />
+          <LumaPortrait talking={talking} thinking={thinking} playback={playback}
+            facePlayback={facePlayback} reducedMotion={reducedMotion} onReady={onReady} />
         </Suspense>
       </group>
     </>
   )
 }
 
-export default function AvatarScene({ talking = false, thinking = false, playback, ready, onReady }) {
+export default function AvatarScene({ talking = false, thinking = false, playback, closeUp, facePlayback, ready, onReady }) {
   const [available, setAvailable] = useState(supportsWebGL)
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [visible, setVisible] = useState(true)
@@ -102,7 +104,9 @@ export default function AvatarScene({ talking = false, thinking = false, playbac
 
   return (
     <div className="avatar-viewport" ref={viewport} data-static={!available || undefined}
-      role={available ? 'group' : 'img'} aria-label={available ? 'Luma 的 3D 半身像，可拖动或用左右方向键旋转' : 'Luma 的半身像，黑色侧分短发，穿带有淡紫色星球图案的奶白色连帽衫'}
+      role={available ? 'group' : 'img'} aria-label={available
+        ? `Luma 的 3D ${closeUp ? '面部近景' : '半身像'}，可拖动或用左右方向键旋转`
+        : 'Luma 的半身像，黑色侧分短发，穿带有淡紫色星球图案的奶白色连帽衫'}
       tabIndex={available ? 0 : undefined} onPointerDown={startDrag} onPointerMove={moveDrag}
       onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }}
       onLostPointerCapture={() => { drag.current = null }} onKeyDown={keyboardTurn}>
@@ -118,7 +122,8 @@ export default function AvatarScene({ talking = false, thinking = false, playbac
             gl={{ antialias: true, alpha: true, powerPreference: 'low-power' }}
             frameloop={reducedMotion || !visible ? 'demand' : 'always'}
             onCreated={(state) => { invalidate.current = state.invalidate }}>
-            <Studio yaw={yaw} thinking={thinking} talking={talking} playback={playback} reducedMotion={reducedMotion} onReady={onReady} onContextLost={() => setAvailable(false)} />
+            <Studio yaw={yaw} thinking={thinking} talking={talking} playback={playback} closeUp={closeUp}
+              facePlayback={facePlayback} reducedMotion={reducedMotion} onReady={onReady} onContextLost={() => setAvailable(false)} />
           </Canvas>
         </PortraitBoundary>
       )}

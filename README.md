@@ -25,6 +25,18 @@ npm run dev
 
 每个动作在 `src/avatar/actions.js` 中定义按钮名称、图标、触发短语、时长（秒）和 `pose(progress)`。`progress` 从 0 递增到 1，函数返回该动作需要控制的关节角度（弧度）、手型、眨眼量或身体位移。手臂关节接受单个 Z 轴角度或 `{ x, y, z }` 局部角度，例如 `WristRight.y` 控制转腕。`openPalmLeft` 和 `openPalmRight` 分别控制画面左、右两侧的手型，0 为放松，1 为完全张开。向 `avatarActions` 添加定义后，按钮和聊天触发词都会自动接入。
 
+## 口型同步
+
+点击 Luma 旁的「口型试听」，可以在面部近景观看内置的 Piper 华妍样片「爸爸买葡萄。妈妈泡茶。」。Luma 根据音频播放进度驱动闭唇、圆唇、嘴角拉伸和下颌等 9 个形变，发音时点由 Piper 合成模型估计。
+
+在 `.env.local` 设置 `TTS_PROVIDER=piper` 和 `PIPER_URL=http://127.0.0.1:5000`，并重启网页服务。然后在单独终端运行以下命令，对话和「试听声音」会自动使用音素同步。首次启动会在 `.voice/venv` 安装 `onnx`。正在同步时，语音面板会显示「音素同步」。
+
+```sh
+npm run voice -- --aligned
+```
+
+服务默认监听 `127.0.0.1:5000`。使用其他端口时，在 `.env.local` 更新 `PIPER_URL` 并重启网页服务。配置为 Edge TTS 时，页面用云夏声线和基础口型。使用仅提供音频的 Piper 服务时，也使用基础口型。系统启用「减少动态效果」时，面部在朗读期间保持静止。
+
 ## 中文语音
 
 服务端默认通过 Edge TTS 合成中文 MP3，使用 `zh-CN-YunxiaNeural` 云夏男声，不需要 API Key。语音请求由 Node 服务端发出，浏览器只接收音频。
@@ -58,7 +70,7 @@ Piper 引擎使用 GPL-3.0 许可证。Huayan 模型卡将训练数据的许可�
 | `OPENAI_SYSTEM_PROMPT` | 可选，自定义角色的系统提示 |
 | `OPENAI_TIMEOUT_MS` | 模型请求超时，默认 60000 毫秒 |
 | `TTS_PROVIDER` | 语音服务，默认 `edge`，也可设置为 `piper` |
-| `PIPER_URL` | `TTS_PROVIDER=piper` 时服务端访问的 Piper HTTP 地址 |
+| `PIPER_URL` | 服务端访问的 Piper HTTP 地址。音素对齐默认使用 `http://127.0.0.1:5000` |
 | `PORT` | 构建预览和生产服务端口，默认 4173 |
 
 ## 构建与验证
@@ -74,4 +86,4 @@ npm start
 | --- | --- |
 | `GET /api/health` | 返回模型名、凭据是否已配置以及所选语音引擎 |
 | `POST /api/chat` | 接收 `{ "messages": [{ "role": "user", "content": "你好" }] }`，默认返回 `{ "content": "…" }`。加入 `"stream": true` 后返回 `text/event-stream`，每个事件为 `{ "delta": "…" }`，结束事件为 `{ "done": true }`，错误事件带有 `error` 字段。 |
-| `POST /api/tts` | 接收 `{ "text": "你好，我是 Luma。" }`，返回 `audio/mpeg` 或 `audio/wav` |
+| `POST /api/tts` | 接收 `{ "text": "你好，我是 Luma。" }`，返回 `audio/mpeg` 或 `audio/wav`。使用 Piper 时，带有 `"preciseFace": true` 且对齐服务可用的请求会返回 JSON，包含 Base64 WAV `wav` 和 `[结束秒数, 音素, 可选的爆破音释放秒数]` 序列 `phonemes`。 |

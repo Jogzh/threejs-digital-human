@@ -62,6 +62,7 @@ svg { flex-shrink: 0; }
 .rotate-hint { right: 13px; bottom: 14px; color: #534a60; background: #f9f5ffcf; padding: 4px 8px; border-radius: 12px; }
 .identity { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 16px 12px 15px; }
 .identity-title { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.identity-samples { display: flex; flex-wrap: wrap; justify-content: flex-end; }
 .identity h2 { font-size: clamp(30px, 2.6vw, 38px); line-height: 1; letter-spacing: -.06em; font-weight: 680; }
 .presence { display: inline-flex; align-items: center; gap: 5px; color: #566358; font-size: 11px; }
 .presence i { width: 6px; height: 6px; background: #75a084; }

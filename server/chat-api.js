@@ -7,6 +7,7 @@ const MAX_BODY_BYTES = 1024 * 1024
 const MAX_TEXT_CHARS = 8000
 const MAX_CHAT_BYTES = 512 * 1024
 const MAX_AUDIO_BYTES = 48 * 1024 * 1024
+const MAX_ALIGNED_BYTES = 16 * 1024 * 1024
 const EDGE_VOICE = 'zh-CN-YunxiaNeural'
 const EDGE_OUTPUT_FORMAT = OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
@@ -300,8 +301,25 @@ async function synthesizeEdge(text, signal) {
   }
 }
 
-async function synthesize(body, config, signal) {
-  const text = validatedText(body.text, MAX_TEXT_CHARS)
+async function synthesizeAligned(text, config, signal) {
+  const url = new URL(config.piperUrl ?? 'http://127.0.0.1:5000')
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/aligned`
+  try {
+    const raw = await forwardJson({
+      url, provider: 'Piper', body: { text }, signal, timeoutMs: 8000, maxBytes: MAX_ALIGNED_BYTES,
+    })
+    const { wav, phonemes } = JSON.parse(raw.toString('utf8'))
+    // Base64 for a RIFF WAV starts with UklGR. Keep malformed responses on the audio fallback path.
+    if (typeof wav === 'string' && wav.length > 60 && wav.startsWith('UklGR') && Array.isArray(phonemes) && phonemes.length) {
+      return { wav, phonemes }
+    }
+  } catch {
+    signal.throwIfAborted()
+  }
+  return null
+}
+
+async function synthesize(text, config, signal) {
   if (config.ttsProvider === 'edge') return synthesizeEdge(text, signal)
   if (!config.piperUrl) throw new ApiError(503, 'voice_unconfigured', '请在服务端配置有效的 PIPER_URL 并启动 Piper，或使用浏览器朗读。')
   const audio = await forwardJson({
@@ -342,7 +360,12 @@ export function createChatApiHandler(env = {}) {
         await chatReply(body, config, connection.signal, res)
         return
       }
-      const { audio, contentType } = await synthesize(body, config, connection.signal)
+      const text = validatedText(body.text, MAX_TEXT_CHARS)
+      if (config.ttsProvider === 'piper' && body.preciseFace === true) {
+        const clip = await synthesizeAligned(text, config, connection.signal)
+        if (clip) return json(res, 200, clip)
+      }
+      const { audio, contentType } = await synthesize(text, config, connection.signal)
       res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': audio.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
       res.end(audio)
     } catch (error) {

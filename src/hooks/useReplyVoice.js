@@ -49,12 +49,13 @@ async function prepareNext(playback) {
   const { queue, useServerVoice, controller: { signal } } = playback
   const text = await takeSegment(queue)
   if (!text || signal.aborted) return null
-  const audio = useServerVoice ? await prepareServerVoice(text, signal).catch(() => null) : null
-  return { text, audio }
+  const clip = useServerVoice ? await prepareServerVoice(text, signal).catch(() => null) : null
+  return { text, clip }
 }
 
 export function useReplyVoice(voiceProvider) {
   const current = useRef(null)
+  const facePlayback = useRef(null)
   const auto = useRef(true)
   const [automatic, setAutomatic] = useState(true)
   const [active, setActive] = useState(null)
@@ -70,6 +71,7 @@ export function useReplyVoice(voiceProvider) {
   function stop() {
     if (current.current) abortPlayback(current.current)
     current.current = null
+    facePlayback.current = null
     setActive(null)
     setError('')
   }
@@ -85,16 +87,22 @@ export function useReplyVoice(voiceProvider) {
     return playback
   }
 
-  function speak(playback, text, preparedAudio) {
-    return speakText(text, {
-      useServerVoice: playback.useServerVoice,
-      engine: playback.engine,
-      signal: playback.controller.signal,
-      preparedAudio,
-      onStart: engine => {
-        if (current.current === playback) setActive({ id: playback.id, playing: true, engine })
-      },
-    })
+  async function speak(playback, text, preparedClip) {
+    try {
+      return await speakText(text, {
+        useServerVoice: playback.useServerVoice,
+        engine: playback.engine,
+        signal: playback.controller.signal,
+        preparedClip,
+        onStart: (engine, facialAnimation) => {
+          if (current.current !== playback) return
+          facePlayback.current = facialAnimation
+          setActive({ id: playback.id, playing: true, engine, aligned: Boolean(facialAnimation) })
+        },
+      })
+    } finally {
+      if (current.current === playback) facePlayback.current = null
+    }
   }
 
   async function run(playback, play) {
@@ -111,11 +119,11 @@ export function useReplyVoice(voiceProvider) {
     }
   }
 
-  function play(id, text) {
+  function play(id, text, preparedClip) {
     if (current.current?.id === id) return stop()
-    if (!supported) return
+    if (!supported && !(preparedClip && typeof Audio !== 'undefined')) return
     const playback = start(id)
-    void run(playback, () => speak(playback, text))
+    void run(playback, () => speak(playback, text, preparedClip))
   }
 
   function beginReply(id) {
@@ -129,7 +137,7 @@ export function useReplyVoice(voiceProvider) {
         if (!segment || signal.aborted) return
         // Keep one segment in preparation while this segment plays.
         next = prepareNext(playback)
-        if (!await speak(playback, segment.text, segment.audio)) return
+        if (!await speak(playback, segment.text, segment.clip)) return
         if (current.current === playback) setActive({ id, playing: false })
       }
     })
@@ -166,5 +174,5 @@ export function useReplyVoice(voiceProvider) {
     if (!auto.current) stop()
   }
 
-  return { active, automatic, supported, error, stop, play, beginReply, appendReply, finishReply, cancelReply, toggleAuto }
+  return { active, facePlayback, automatic, supported, error, stop, play, beginReply, appendReply, finishReply, cancelReply, toggleAuto }
 }

@@ -6,9 +6,12 @@ import { matchAvatarAction } from './avatar/actions'
 import { useConversation } from './hooks/useConversation'
 import { useAvatarActions } from './hooks/useAvatarActions'
 import { useReplyVoice } from './hooks/useReplyVoice'
+import lipSample from './assets/luma-lip-sync.json'
+import lipSampleUrl from './assets/luma-lip-sync.wav?url'
 
 const AvatarScene = lazy(() => import('./components/AvatarScene'))
 const introduction = '你好，我是 Luma。很高兴见到你，今天想聊些什么？'
+const lipSampleClip = { audio: lipSampleUrl, phonemes: lipSample.phonemes, engine: 'piper' }
 
 function useService() {
   const [service, setService] = useState(null)
@@ -48,25 +51,37 @@ function AvatarPanel({ thinking, voice, voiceProvider, actions }) {
   const selectedEngine = active?.engine ?? voiceProvider
   const engine = selectedEngine === 'edge' ? 'Edge TTS · 云夏' : selectedEngine === 'piper' ? 'Piper · 中文' : '浏览器语音'
   const testing = active?.id === 'sample'
+  const testingLips = active?.id === 'lip-sample'
+  const canPreviewLips = actions.ready && typeof Audio !== 'undefined'
+  const syncStatus = speaking && active.aligned ? ' · 音素同步' : ''
 
   return (
     <section className="avatar-panel card" aria-label="数字人 Luma">
       <div className="portrait">
         <Suspense fallback={<div className="portrait-loading" role="status">正在载入数字人…</div>}>
           <AvatarScene talking={speaking} thinking={thinking && !speaking} playback={actions.playback}
-            ready={actions.ready} onReady={actions.setReady} />
+            closeUp={testingLips} facePlayback={voice.facePlayback} ready={actions.ready} onReady={actions.setReady} />
         </Suspense>
-        <span className="view-label"><Box size={13} />3D 视窗</span>
+        <span className="view-label"><Box size={13} />{testingLips ? '面部近景' : '3D 视窗'}</span>
         <span className="rotate-hint"><MoveHorizontal size={14} />拖动旋转</span>
       </div>
       <div className="identity">
         <div className="identity-title"><h2>Luma</h2><span className={`presence ${active || thinking || gesture ? 'busy' : ''}`} role="status"><i />{state}</span></div>
-        {supported && <button className="sample" onClick={() => voice.play('sample', introduction)}>{testing ? <Square size={12} /> : <Play size={13} fill="currentColor" />}{testing ? '停止试听' : '试听声音'}</button>}
+        {(supported || canPreviewLips) && (
+          <div className="identity-samples">
+            {supported && <button type="button" className="sample" onClick={() => voice.play('sample', introduction)}>{testing ? <Square size={12} /> : <Play size={13} fill="currentColor" />}{testing ? '停止试听' : '试听声音'}</button>}
+            {canPreviewLips && (
+              <button type="button" className="sample" title={lipSample.text} onClick={() => voice.play('lip-sample', lipSample.text, lipSampleClip)}>
+                {testingLips ? '停止口型试听' : '口型试听'}
+              </button>
+            )}
+          </div>
+        )}
       </div>
       {actions.ready && <AvatarActions activeId={gesture?.id} onAction={actions.play} />}
       <div className="voice-panel">
         <div className="voice-icon"><Headphones size={20} strokeWidth={1.7} /></div>
-        <div className="voice-label"><strong id="auto-label">自动朗读回复</strong><small>{supported ? engine : '当前浏览器无法朗读'}</small></div>
+        <div className="voice-label"><strong id="auto-label">自动朗读回复</strong><small>{supported || speaking ? engine + syncStatus : '当前浏览器无法朗读'}</small></div>
         <button className="switch" role="switch" aria-labelledby="auto-label" aria-checked={voice.automatic && supported} onClick={voice.toggleAuto} disabled={!supported}><span /></button>
       </div>
       {voice.error && <p className="voice-error" role="status"><Info size={14} />{voice.error}</p>}

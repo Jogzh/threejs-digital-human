@@ -8,6 +8,12 @@ python="$runtime_dir/venv/bin/python"
 voice='zh_CN-huayan-medium'
 revision='7e394cbe8861b97c4b4bccbae60f2ce57dcd916f'
 model_url="https://huggingface.co/rhasspy/piper-voices/resolve/$revision/zh/zh_CN/huayan/medium"
+voice_mode="${1:-}"
+
+if [[ -n "$voice_mode" && "$voice_mode" != '--aligned' ]]; then
+  printf '用法：npm run voice [-- --aligned]\n' >&2
+  exit 2
+fi
 
 mkdir -p "$models_dir"
 if [[ ! -x "$python" ]]; then
@@ -32,6 +38,13 @@ for file in "$voice.onnx" "$voice.onnx.json"; do
     trap - EXIT
   fi
 done
+
+if [[ "$voice_mode" == '--aligned' ]]; then
+  if ! "$python" -c 'import onnx' 2>/dev/null; then
+    "$python" -m pip install --disable-pip-version-check 'onnx==1.21.0'
+  fi
+  exec "$python" "$project_dir/scripts/piper-aligned.py" "$models_dir/$voice.onnx" --port "${PIPER_PORT:-5000}"
+fi
 
 exec "$python" -m piper.http_server --host 127.0.0.1 --port "${PIPER_PORT:-5000}" \
   --data-dir "$models_dir" --download-dir "$models_dir" -m "$models_dir/$voice.onnx"

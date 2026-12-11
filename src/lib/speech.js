@@ -1,3 +1,5 @@
+import { createFaceTrack } from '../avatar/lip-sync'
+
 let activePlayback
 
 const playbackBlocked = '浏览器已阻止自动播放，点「朗读」即可重试。'
@@ -13,33 +15,40 @@ export function canSpeak(useServerVoice = true) {
 export async function prepareServerVoice(text, signal) {
   const response = await fetch('/api/tts', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'audio/*' },
-    body: JSON.stringify({ text }),
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, audio/*' },
+    body: JSON.stringify({ text, preciseFace: true }),
     signal,
   })
-  if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/')) {
-    throw new Error('服务端语音服务暂时不可用。')
+  const type = response.headers.get('content-type') ?? ''
+  if (response.ok && type.startsWith('application/json')) {
+    const { wav, phonemes } = await response.json()
+    if (signal.aborted) return null
+    const bytes = Uint8Array.from(atob(wav), character => character.charCodeAt(0))
+    return { audio: new Blob([bytes], { type: 'audio/wav' }), phonemes, engine: 'piper' }
   }
-  const audioBlob = await response.blob()
-  if (signal.aborted) return null
-  if (!audioBlob.size) throw new Error('服务端未返回语音。')
-  return audioBlob
+  if (response.ok && type.startsWith('audio/')) {
+    const audio = await response.blob()
+    if (signal.aborted) return null
+    if (audio.size) return { audio }
+  }
+  throw new Error('服务端语音服务暂时不可用。')
 }
 
-async function playAudioBlob(audioBlob, signal, onStart, engine) {
+async function playClip(clip, signal, onStart, engine) {
   if (signal.aborted) return false
   const audio = new Audio()
-  const url = URL.createObjectURL(audioBlob)
+  const objectUrl = typeof clip.audio === 'string' ? null : URL.createObjectURL(clip.audio)
+  const track = createFaceTrack(clip.phonemes)
   let onAbort
   try {
-    audio.src = url
+    audio.src = objectUrl ?? clip.audio
     return await new Promise((resolve, reject) => {
       onAbort = () => {
         audio.pause()
         resolve(false)
       }
       signal.addEventListener('abort', onAbort, { once: true })
-      audio.onplaying = () => onStart(engine)
+      audio.onplaying = () => onStart(clip.engine ?? engine, track ? { audio, track } : null)
       audio.onended = () => resolve(true)
       audio.onerror = () => reject(new Error('音频播放失败，请点「朗读」重试。'))
       audio.play().catch(reject)
@@ -50,7 +59,7 @@ async function playAudioBlob(audioBlob, signal, onStart, engine) {
     audio.pause()
     audio.removeAttribute('src')
     audio.load()
-    URL.revokeObjectURL(url)
+    if (objectUrl) URL.revokeObjectURL(objectUrl)
   }
 }
 
@@ -93,7 +102,7 @@ async function playBrowserVoice(text, signal, onStart) {
 }
 
 /** Resolves true on completion and false on cancellation. onStart fires once when audio starts. */
-export async function speakText(text, { useServerVoice = true, engine = 'server', signal, onStart, preparedAudio } = {}) {
+export async function speakText(text, { useServerVoice = true, engine = 'server', signal, onStart, preparedClip } = {}) {
   const value = text?.trim()
   if (!value || signal?.aborted) return false
   activePlayback?.abort()
@@ -102,20 +111,20 @@ export async function speakText(text, { useServerVoice = true, engine = 'server'
   const cancel = () => playback.abort()
   signal?.addEventListener('abort', cancel, { once: true })
   let started = false
-  const markStarted = (voiceEngine) => {
+  const markStarted = (voiceEngine, facePlayback = null) => {
     if (!playback.signal.aborted && !started) {
       started = true
-      onStart?.(voiceEngine)
+      onStart?.(voiceEngine, facePlayback)
     }
   }
   try {
-    if (useServerVoice && typeof Audio !== 'undefined') {
+    if ((preparedClip || useServerVoice) && typeof Audio !== 'undefined') {
       try {
         // A null preparation result sends the segment to browser speech without retrying synthesis.
-        const audio = preparedAudio === undefined ? await prepareServerVoice(value, playback.signal) : preparedAudio
+        const clip = preparedClip === undefined ? await prepareServerVoice(value, playback.signal) : preparedClip
         if (playback.signal.aborted) return false
-        if (!audio) throw new Error('服务端语音服务暂时不可用。')
-        return await playAudioBlob(audio, playback.signal, markStarted, engine)
+        if (!clip) throw new Error('服务端语音服务暂时不可用。')
+        return await playClip(clip, playback.signal, markStarted, engine)
       } catch (error) {
         if (playback.signal.aborted) return false
         if (error.name === 'NotAllowedError') throw new Error(playbackBlocked)
