@@ -30,14 +30,20 @@ export const avatarActions = [
     id: 'nod', label: '点头', icon: ArrowDownUp, duration: 1.5, stillAt: 0.25,
     phrases: ['点点头', '点个头'],
     pose(progress) {
-      return { headPitch: (0.09 - 0.24 * Math.cos(progress * turn * 2)) * raiseAndHold(progress) }
+      const nod = (0.32 - 0.68 * Math.cos(progress * turn * 2)) * raiseAndHold(progress)
+      return { neckPitch: 0.18 * nod, headPitch: 0.24 * nod }
     },
   },
   {
     id: 'shake', label: '摇头', icon: MoveHorizontal, duration: 1.6, stillAt: 0.375,
     phrases: ['摇摇头', '摇个头'],
     pose(progress) {
-      return { headYaw: 0.4 * Math.sin(progress * turn * 2) * raiseAndHold(progress) }
+      const swing = Math.sin(progress * turn * 2) * raiseAndHold(progress)
+      return {
+        torsoRoll: -0.085 * swing,
+        neckYaw: 0.06 * swing, neckRoll: -0.04 * swing,
+        headYaw: 0.29 * swing, headRoll: 0.06 * swing,
+      }
     },
   },
   {

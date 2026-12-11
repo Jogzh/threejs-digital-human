@@ -1,10 +1,11 @@
 import { useFrame, useGraph, useLoader, useThree } from '@react-three/fiber'
 import { useLayoutEffect, useMemo } from 'react'
-import { MathUtils } from 'three'
+import { Group, MathUtils } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { sampleAction } from '../avatar/actions'
 import { mouthShapes, sampleFaceTrack } from '../avatar/lip-sync'
+import { rigNeck } from '../avatar/neck-rig'
 import modelUrl from '../assets/luma-upper-body.glb?url'
 
 const armJoints = ['ShoulderLeft', 'ShoulderRight', 'ElbowLeft', 'ElbowRight', 'WristLeft', 'WristRight']
@@ -12,7 +13,20 @@ const handSides = ['Left', 'Right']
 
 export default function LumaPortrait({ talking, thinking, playback, facePlayback, reducedMotion, onReady }) {
   const { scene } = useLoader(GLTFLoader, modelUrl)
-  const portrait = useMemo(() => clone(scene), [scene])
+  const portrait = useMemo(() => {
+    const instance = clone(scene)
+    const body = instance.getObjectByName('Body')
+    const avatar = body.parent
+    const torsoPivot = new Group()
+    torsoPivot.name = 'TorsoPivot'
+    torsoPivot.position.y = -1.94  // Waistband in the model's rest pose.
+    avatar.add(torsoPivot)
+    torsoPivot.attach(body)
+    avatar.attach(instance.getObjectByName('TrousersLeft'))
+    avatar.attach(instance.getObjectByName('TrousersRight'))
+    rigNeck(instance)
+    return instance
+  }, [scene])
   const { nodes } = useGraph(portrait)
   const invalidate = useThree(state => state.invalidate)
   const faceWeights = useMemo(() => new Float32Array(mouthShapes.length), [])
@@ -28,6 +42,8 @@ export default function LumaPortrait({ talking, thinking, playback, facePlayback
       onReady(false)
       nodes.SleeveLeft.skeleton.dispose()
       nodes.SleeveRight.skeleton.dispose()
+      nodes.Neck.skeleton.dispose()
+      nodes.Neck.geometry.dispose()
     }
   }, [onReady, nodes])
 
@@ -45,8 +61,14 @@ export default function LumaPortrait({ talking, thinking, playback, facePlayback
     const pitch = glance ? -0.045 : talking ? 0.014 * Math.sin(time * 3.4) : 0
     const yaw = glance ? 0.09 : 0.014 * Math.sin(time * 0.7)
     const roll = glance ? -0.03 : 0.007 * Math.sin(time * 0.55)
-    const head = nodes.Head.rotation
+    const torso = nodes.TorsoPivot.rotation
+    torso.z = MathUtils.lerp(torso.z, pose.torsoRoll ?? 0, ease)
     const headEase = playback ? gestureEase : ease
+    const neck = nodes.NeckJoint.rotation
+    neck.x = MathUtils.lerp(neck.x, pose.neckPitch ?? 0, headEase)
+    neck.y = MathUtils.lerp(neck.y, pose.neckYaw ?? 0, headEase)
+    neck.z = MathUtils.lerp(neck.z, pose.neckRoll ?? 0, headEase)
+    const head = nodes.Head.rotation
     head.x = MathUtils.lerp(head.x, pitch + (pose.headPitch ?? 0), headEase)
     head.y = MathUtils.lerp(head.y, yaw + (pose.headYaw ?? 0), headEase)
     head.z = MathUtils.lerp(head.z, roll + (pose.headRoll ?? 0), headEase)
