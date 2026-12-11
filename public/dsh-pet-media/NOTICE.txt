@@ -1,4 +1,4 @@
-蓝色大肥鱼动画和预览图
+蓝色大肥鱼动画、预览图与鲸鱼娘 3D 造型
 
 动画来源为 PC2005-cloud/dsh-pet 的 403ace1c6c0ccede536a9212ac925288940c5839 版本。
 https://github.com/PC2005-cloud/dsh-pet
@@ -8,6 +8,9 @@ https://github.com/PC2005-cloud/dsh-pet
 形象授权声明见 https://www.bilibili.com/opus/1247156596114456581
 
 本项目将上游透明动画转换为同帧存放颜色和透明遮罩的 H.264 视频，预览图提取自动画帧。
+对话页的鲸鱼娘 3D 造型由本项目参照上述角色设计和动画改编，使用 Three.js 建模并添加对话口型与互动动作。
+脸型、五官与发型以同版本三视图的正面和侧面为依据，结合待机转头、自然眨眼和说话动画重新绘制和建模。
+https://github.com/PC2005-cloud/dsh-pet/blob/403ace1c6c0ccede536a9212ac925288940c5839/dsh-pet/assets/main-character.png
 上述形象与衍生素材按 CC BY-NC-SA 4.0 署名、非商业使用并以相同方式共享。
 https://creativecommons.org/licenses/by-nc-sa/4.0/
 

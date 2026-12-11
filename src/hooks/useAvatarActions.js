@@ -1,8 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 export function useAvatarActions() {
   const [ready, setReady] = useState(false)
   const [playback, setPlayback] = useState(null)
+  const queued = useRef(null)
+
+  useEffect(() => {
+    if (ready && queued.current) {
+      setPlayback({ action: queued.current, startedAt: performance.now() })
+      queued.current = null
+    }
+  }, [ready])
 
   useEffect(() => {
     if (!playback) return
@@ -14,7 +22,9 @@ export function useAvatarActions() {
   }, [playback])
 
   function play(action) {
-    if (ready && action) setPlayback({ action, startedAt: performance.now() })
+    if (!action) return
+    if (ready) setPlayback({ action, startedAt: performance.now() })
+    else queued.current = action
   }
 
   return { ready, setReady, playback: ready ? playback : null, play }

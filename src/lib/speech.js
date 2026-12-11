@@ -9,15 +9,15 @@ function hasBrowserVoice() {
   return typeof window !== 'undefined' && Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance)
 }
 
-export function canSpeak(useServerVoice = true) {
-  return (useServerVoice && typeof Audio !== 'undefined') || hasBrowserVoice()
+export function canSpeak(useServerVoice = true, characterId = 'luma') {
+  return (useServerVoice && typeof Audio !== 'undefined') || (characterId !== 'whale' && hasBrowserVoice())
 }
 
-export async function prepareServerVoice(text, signal) {
+export async function prepareServerVoice(text, signal, characterId = 'luma') {
   const response = await fetch('/api/tts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, audio/*' },
-    body: JSON.stringify({ text, preciseFace: true }),
+    body: JSON.stringify({ text, preciseFace: true, characterId }),
     signal,
   })
   const type = response.headers.get('content-type') ?? ''
@@ -49,11 +49,15 @@ async function playClip(clip, signal, onStart, engine) {
   if (signal.aborted) return false
   const audio = new Audio()
   const objectUrl = typeof clip.audio === 'string' ? null : URL.createObjectURL(clip.audio)
-  const track = clip.track ?? createFaceTrack(clip.phonemes)
-  const face = track || clip.envelope ? { audio, track, envelope: clip.envelope, sync: clip.sync ?? 'phoneme' } : null
+  const track = clip.track ?? createFaceTrack(clip.phonemes) ?? createWordFaceTrack(clip.words)
+  const face = track || clip.envelope ? { audio, track, envelope: clip.envelope, sync: clip.sync ?? (clip.words ? 'word' : 'phoneme') } : null
   if (face && typeof clip.audio === 'string') {
     // Keep the bundled preview playable immediately on the click that starts it.
-    void readSpeechEnvelope(clip.audio, signal).then(envelope => { face.envelope = envelope })
+    void readSpeechEnvelope(clip.audio, signal).then(envelope => {
+      if (!envelope || signal.aborted) return
+      face.envelope = envelope
+      if (clip.words) face.track = createWordFaceTrack(clip.words, envelope)
+    })
   }
   let onAbort
   try {
@@ -118,7 +122,7 @@ async function playBrowserVoice(text, signal, onStart) {
 }
 
 /** Resolves true on completion and false on cancellation. onStart fires once when audio starts. */
-export async function speakText(text, { useServerVoice = true, engine = 'server', signal, onStart, preparedClip } = {}) {
+export async function speakText(text, { useServerVoice = true, engine = 'server', characterId = 'luma', signal, onStart, preparedClip } = {}) {
   const value = text?.trim()
   if (!value || signal?.aborted) return false
   activePlayback?.abort()
@@ -136,17 +140,19 @@ export async function speakText(text, { useServerVoice = true, engine = 'server'
   try {
     if ((preparedClip || useServerVoice) && typeof Audio !== 'undefined') {
       try {
-        // A null preparation result sends the segment to browser speech without retrying synthesis.
-        const clip = preparedClip === undefined ? await prepareServerVoice(value, playback.signal) : preparedClip
+        // A null result means prefetch already attempted this segment.
+        const clip = preparedClip === undefined ? await prepareServerVoice(value, playback.signal, characterId) : preparedClip
         if (playback.signal.aborted) return false
         if (!clip) throw new Error('服务端语音服务暂时不可用。')
         return await playClip(clip, playback.signal, markStarted, engine)
       } catch (error) {
         if (playback.signal.aborted) return false
         if (error.name === 'NotAllowedError') throw new Error(playbackBlocked)
+        if (characterId === 'whale') throw new Error('晓伊语音暂时无法播放，请稍后重试。')
         if (started || !hasBrowserVoice()) throw new Error('语音播放失败，请检查服务端语音后点「朗读」重试。')
       }
     }
+    if (characterId === 'whale') throw new Error('当前浏览器无法播放晓伊语音。')
     if (!hasBrowserVoice()) throw new Error('当前浏览器缺少系统朗读功能，请启用服务端语音。')
     return await playBrowserVoice(value, playback.signal, markStarted)
   } finally {

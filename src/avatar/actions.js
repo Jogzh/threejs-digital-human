@@ -28,7 +28,7 @@ export const avatarActions = [
   },
   {
     id: 'nod', label: '点头', icon: ArrowDownUp, duration: 1.5, stillAt: 0.25,
-    phrases: ['点点头', '点个头'],
+    phrases: ['点点头', '点个头', '点一下头'],
     pose(progress) {
       const nod = (0.32 - 0.68 * Math.cos(progress * turn * 2)) * raiseAndHold(progress)
       return { neckPitch: 0.18 * nod, headPitch: 0.24 * nod }
@@ -36,7 +36,7 @@ export const avatarActions = [
   },
   {
     id: 'shake', label: '摇头', icon: MoveHorizontal, duration: 1.6, stillAt: 0.375,
-    phrases: ['摇摇头', '摇个头'],
+    phrases: ['摇摇头', '摇个头', '摇一下头'],
     pose(progress) {
       const swing = Math.sin(progress * turn * 2) * raiseAndHold(progress)
       return {
@@ -73,9 +73,12 @@ export const avatarActions = [
   },
 ]
 
-export function matchAvatarAction(text) {
+export function matchAvatarAction(text, characterId = 'luma') {
+  const address = characterId === 'whale'
+    ? /^请?(?:鲸鱼娘|蓝色大肥鱼)|(?:鲸鱼娘|蓝色大肥鱼)$/gu
+    : /^请?luma|luma$/gu
   const phrase = text.toLowerCase().replace(/[\s，,。.!！?？、]/gu, '')
-    .replace(/^luma/u, '').replace(/luma$/u, '').replace(/^请/u, '').replace(/[吧呀啊]$/u, '')
+    .replace(address, '').replace(/^(?:请你?|你?可以|你?能(?:不能)?)/u, '').replace(/[吧呀啊吗]$/u, '')
   return avatarActions.find(action => action.label === phrase || action.phrases.includes(phrase))
 }
 

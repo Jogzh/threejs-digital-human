@@ -13,6 +13,17 @@
 }
 
 .avatar-viewport:active { cursor: grabbing; }
+.studio[data-character='whale'] .avatar-viewport {
+  background: radial-gradient(ellipse at 48% 28%, #f9fdfb, transparent 66%),
+    linear-gradient(160deg, #d7ebef 0%, #e2eff0 58%, #c3dfe3 100%);
+}
+.studio[data-character='whale'] .avatar-viewport:not([data-close-up])::before {
+  content: '';
+  position: absolute;
+  left: 50%; bottom: 2%; width: 35%; height: 5%;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse, #678f9e66 0%, transparent 68%);
+}
 .avatar-viewport[data-static] { cursor: default; }
 .avatar-viewport:focus-visible { outline: 2px solid #7962ae; outline-offset: -3px; }
 .avatar-viewport .avatar-render { position: absolute !important; inset: 0; }

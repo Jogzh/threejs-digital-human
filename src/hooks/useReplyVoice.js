@@ -49,11 +49,11 @@ async function prepareNext(playback) {
   const { queue, useServerVoice, controller: { signal } } = playback
   const text = await takeSegment(queue)
   if (!text || signal.aborted) return null
-  const clip = useServerVoice ? await prepareServerVoice(text, signal).catch(() => null) : null
+  const clip = useServerVoice ? await prepareServerVoice(text, signal, playback.characterId).catch(() => null) : null
   return { text, clip }
 }
 
-export function useReplyVoice(voiceProvider) {
+export function useReplyVoice(voiceProvider, characterId = 'luma') {
   const current = useRef(null)
   const facePlayback = useRef(null)
   const auto = useRef(true)
@@ -61,7 +61,7 @@ export function useReplyVoice(voiceProvider) {
   const [active, setActive] = useState(null)
   const [error, setError] = useState('')
   const useServerVoice = voiceProvider === 'edge' || voiceProvider === 'piper'
-  const supported = canSpeak(useServerVoice)
+  const supported = canSpeak(useServerVoice, characterId)
 
   useEffect(() => () => {
     if (current.current) abortPlayback(current.current)
@@ -80,7 +80,7 @@ export function useReplyVoice(voiceProvider) {
     stop()
     const playback = {
       id, queue, useServerVoice: useServerVoice && typeof Audio !== 'undefined',
-      engine: voiceProvider, controller: new AbortController(),
+      engine: voiceProvider, characterId, controller: new AbortController(),
     }
     current.current = playback
     setActive({ id, playing: false })
@@ -92,6 +92,7 @@ export function useReplyVoice(voiceProvider) {
       return await speakText(text, {
         useServerVoice: playback.useServerVoice,
         engine: playback.engine,
+        characterId: playback.characterId,
         signal: playback.controller.signal,
         preparedClip,
         onStart: (engine, facialAnimation) => {

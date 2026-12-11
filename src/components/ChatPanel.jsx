@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, BookOpen, CalendarDays, ChevronRight, CornerDownLeft, Lightbulb, MessageCircle, Plus, RotateCcw, Square, Volume2 } from 'lucide-react'
+import { ArrowUp, BookOpen, CalendarDays, ChevronRight, CornerDownLeft, Lightbulb, MessageCircle, MoveHorizontal, Plus, RotateCcw, Square, Volume2, Waves } from 'lucide-react'
 import { inputLimit } from '../hooks/useConversation'
 
-const topics = [
+const lumaTopics = [
   { icon: CalendarDays, label: '安排今天的小目标', prompt: '帮我安排一个今天就能完成的小目标。' },
   { icon: Lightbulb, label: '一起想个新点子', prompt: '一起想个新点子吧，可以从日常生活开始。' },
   { icon: BookOpen, label: '讲个轻松的故事', prompt: '给我讲一个轻松、有点奇遇的小故事。' },
+]
+const whaleTopics = [
+  { icon: MoveHorizontal, label: '请鲸鱼娘摇摇头', prompt: '鲸鱼娘，请摇摇头。' },
+  { icon: Waves, label: '聊聊你的鲸鱼尾巴', prompt: '你的鲸鱼尾巴能做什么？' },
+  { icon: BookOpen, label: '听一个海底小故事', prompt: '给我讲一个海底的小故事吧。' },
 ]
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -13,11 +18,12 @@ export function Wave({ className = '' }) {
   return <span className={`wave ${className}`} aria-hidden="true"><i /><i /><i /><i /><i /></span>
 }
 
-function Welcome({ onSend }) {
+function Welcome({ characterName, onSend }) {
+  const topics = characterName === '鲸鱼娘' ? whaleTopics : lumaTopics
   return (
     <div className="welcome">
       <div className="welcome-avatar"><Wave /></div>
-      <h3>嗨，我是 Luma<span className="welcome-period">.</span></h3>
+      <h3>嗨，我是{characterName === 'Luma' ? ' Luma' : characterName}<span className="welcome-period">.</span></h3>
       <p>今天想聊些什么？</p>
       <div className="topics">
         {topics.map(({ icon: Icon, label, prompt }) => (
@@ -30,7 +36,7 @@ function Welcome({ onSend }) {
   )
 }
 
-function Turn({ turn, last, pendingId, voice, retry }) {
+function Turn({ characterName, turn, last, pendingId, voice, retry }) {
   const reading = voice.active?.id === turn.id
   const pending = pendingId === turn.id
   return (
@@ -41,7 +47,7 @@ function Turn({ turn, last, pendingId, voice, retry }) {
       </div>
       {turn.answer && (
         <div className="assistant-message">
-          <div className="message-byline"><Wave className="byline-wave" /> Luma <time>{clock.format(turn.receivedAt)}</time></div>
+          <div className="message-byline"><Wave className="byline-wave" /> {characterName} <time>{clock.format(turn.receivedAt)}</time></div>
           <p className="bubble" aria-busy={pending}>{turn.answer}</p>
           {voice.supported && (!pending || reading) && (
             <button className="text-action" onClick={() => voice.play(turn.id, turn.answer)}>
@@ -50,7 +56,7 @@ function Turn({ turn, last, pendingId, voice, retry }) {
           )}
         </div>
       )}
-      {pending && <p className="thinking-line" role="status"><Wave /> Luma {turn.answer ? '正在回复…' : '正在思考…'}</p>}
+      {pending && <p className="thinking-line" role="status"><Wave /> {characterName} {turn.answer ? '正在回复…' : '正在思考…'}</p>}
       {turn.error && (
         <div className="error-note" role="status">
           <span>{turn.error}</span>
@@ -61,11 +67,12 @@ function Turn({ turn, last, pendingId, voice, retry }) {
   )
 }
 
-export default function ChatPanel({ chat, voice }) {
+export default function ChatPanel({ characterName = 'Luma', chat, voice }) {
   const [draft, setDraft] = useState('')
   const list = useRef(null)
   const field = useRef(null)
   const { turns, pendingId, send } = chat
+  const recipient = characterName === 'Luma' ? ' Luma ' : characterName
 
   useEffect(() => {
     if (turns.length && list.current) list.current.scrollTop = list.current.scrollHeight
@@ -99,15 +106,15 @@ export default function ChatPanel({ chat, voice }) {
         <button className="new-chat" disabled={!turns.length && !draft} onClick={reset}><Plus size={15} />新对话</button>
       </div>
       <div className="chat-history" ref={list} aria-label="当前对话">
-        {turns.length === 0 ? <Welcome onSend={send} /> : (
+        {turns.length === 0 ? <Welcome characterName={characterName} onSend={send} /> : (
           <div className="transcript" role="log" aria-live="polite" aria-relevant="additions text">
-            {turns.map((turn, index) => <Turn key={turn.id} turn={turn} last={index === turns.length - 1} pendingId={pendingId} voice={voice} retry={send} />)}
+            {turns.map((turn, index) => <Turn key={turn.id} characterName={characterName} turn={turn} last={index === turns.length - 1} pendingId={pendingId} voice={voice} retry={send} />)}
           </div>
         )}
       </div>
       <form className="composer" onSubmit={submit}>
         <div className="input-wrap">
-          <textarea ref={field} aria-label="给 Luma 的消息" placeholder="给 Luma 写条消息…" rows={2} maxLength={inputLimit} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={handleKeyDown} />
+          <textarea ref={field} aria-label={`给${recipient}的消息`} placeholder={`给${recipient}写条消息…`} rows={2} maxLength={inputLimit} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={handleKeyDown} />
           {pendingId !== null ? (
             <button type="button" className="send-btn" aria-label="取消回复" title="取消回复" onClick={chat.cancel}><Square size={15} fill="currentColor" /></button>
           ) : (

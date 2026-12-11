@@ -9,7 +9,7 @@ function replyError(payload, fallback = '模型服务未返回有效的文字回
   return new Error(typeof message === 'string' && message ? message : fallback)
 }
 
-export function useConversation({ onSend, onReplyStart, onReplyChunk, onReplyEnd, onReplyCancel }) {
+export function useConversation({ characterId = 'luma', onSend, onReplyStart, onReplyChunk, onReplyEnd, onReplyCancel }) {
   const [turns, setTurns] = useState([])
   const [pendingId, setPendingId] = useState(null)
   const request = useRef(null)
@@ -51,7 +51,7 @@ export function useConversation({ onSend, onReplyStart, onReplyChunk, onReplyEnd
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify({ messages, stream: true }),
+        body: JSON.stringify({ characterId, messages, stream: true }),
         signal,
       })
       if (!response.ok) {

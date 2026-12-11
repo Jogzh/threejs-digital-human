@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ChevronDown, Crosshair, Dice5, Fish, Hand, LibraryBig, Moon, Pause, Play, Sun, Waves } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Crosshair, Dice5, Fish, Hand, LibraryBig, MessageCircle, Moon, Pause, Play, Sun, Waves } from 'lucide-react'
 import PetMovie, { previewUrl } from './PetMovie'
 import groups from './actions.json'
 
@@ -113,7 +113,10 @@ export default function PetPage() {
         <a href="/"><ArrowLeft size={15} /> Luma Studio</a>
       </div></header>
       <main className="pet-wrap pet-main">
-        <div className="pet-heading"><h1>蓝色大肥鱼</h1><p>点一下和鲸鱼娘打招呼，拖动它换个位置。</p></div>
+        <div className="pet-heading">
+          <div><h1>蓝色大肥鱼</h1><p>点一下和鲸鱼娘打招呼，拖动它换个位置。</p></div>
+          <a className="pet-chat-link" href="/?character=whale"><MessageCircle size={17} aria-hidden="true" />和鲸鱼娘对话</a>
+        </div>
         <div className="pet-layout">
           <section className="pet-room" aria-label="宠物互动区">
             <div className="pet-stage" ref={stageRef}>

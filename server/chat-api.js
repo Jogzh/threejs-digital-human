@@ -4,12 +4,13 @@ import { readSse } from '../src/lib/sse.js'
 import { pronounceEdgeWords, readEdgeBoundaries } from './edge-pronunciation.js'
 
 const DEFAULT_PROMPT = '你是 Luma，一个友好、善于倾听的数字人伙伴。默认用自然的中文交流，先用一个简短完整的句子回应重点，再用一到三个短段落展开，适合直接朗读。'
+const WHALE_PROMPT = '你是鲸鱼娘，朋友们也叫你「蓝色大肥鱼」。你是一位有鲸鱼尾巴的海洋女仆，喜欢听人聊天、分享海里的小故事。用亲切自然的中文回答，先用一个简短完整的句子回应重点，再按需展开。朋友请你挥手、点头、摇头、欢呼或眨眼时，动作会在画面中呈现。回复会直接朗读，写下你想对朋友说的话即可。'
 const MAX_BODY_BYTES = 1024 * 1024
 const MAX_TEXT_CHARS = 8000
 const MAX_CHAT_BYTES = 512 * 1024
 const MAX_AUDIO_BYTES = 48 * 1024 * 1024
 const MAX_ALIGNED_BYTES = 16 * 1024 * 1024
-const EDGE_VOICE = 'zh-CN-YunxiaNeural'
+const EDGE_VOICES = { luma: 'zh-CN-YunxiaNeural', whale: 'zh-CN-XiaoyiNeural' }
 const EDGE_OUTPUT_FORMAT = OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
@@ -229,8 +230,9 @@ async function relayChatEvents(response, res, signal, maxBytes) {
   if (!finished) throw new ApiError(502, 'incomplete_reply', '模型连接已中断，请重试。')
 }
 
-async function chatReply(body, config, signal, res) {
-  const messages = chatMessages(body.messages, config.systemPrompt)
+async function chatReply(body, characterId, config, signal, res) {
+  const prompt = characterId === 'whale' ? WHALE_PROMPT : config.systemPrompt
+  const messages = chatMessages(body.messages, prompt)
   if (!config.chatUrl || !config.apiKey || !config.model) {
     throw new ApiError(503, 'missing_config', '请在服务端配置有效的 OPENAI_BASE_URL、OPENAI_API_KEY 和 OPENAI_MODEL，然后重启服务。')
   }
@@ -270,7 +272,7 @@ async function chatReply(body, config, signal, res) {
   if (!signal.aborted) res.end(sseEvent({ done: true }))
 }
 
-async function synthesizeEdge(text, signal, preciseFace) {
+async function synthesizeEdge(text, voice, signal, preciseFace) {
   const tts = new MsEdgeTTS({ connectionTimeoutMs: 10_000, synthesisTimeoutMs: 120_000 })
   let audioStream
   const chunks = []
@@ -283,9 +285,11 @@ async function synthesizeEdge(text, signal, preciseFace) {
   signal.addEventListener('abort', close, { once: true })
   try {
     signal.throwIfAborted()
-    await tts.setMetadata(EDGE_VOICE, EDGE_OUTPUT_FORMAT, { wordBoundaryEnabled: preciseFace })
+    await tts.setMetadata(voice, EDGE_OUTPUT_FORMAT, { wordBoundaryEnabled: preciseFace })
     signal.throwIfAborted()
-    const streams = tts.toStream(text)
+    // msedge-tts embeds this string directly in SSML. Chat replies can contain literal markup.
+    const escaped = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    const streams = tts.toStream(escaped)
     audioStream = streams.audioStream
     // msedge-tts closes the metadata stream with the audio, without emitting end on it.
     streams.metadataStream?.on('data', chunk => boundaries.push(...readEdgeBoundaries(chunk)))
@@ -325,8 +329,7 @@ async function synthesizeAligned(text, config, signal) {
   return null
 }
 
-async function synthesize(text, config, signal, preciseFace) {
-  if (config.ttsProvider === 'edge') return synthesizeEdge(text, signal, preciseFace)
+async function synthesizePiper(text, config, signal) {
   if (!config.piperUrl) throw new ApiError(503, 'voice_unconfigured', '请在服务端配置有效的 PIPER_URL 并启动 Piper，或使用浏览器朗读。')
   const audio = await forwardJson({
     url: config.piperUrl, provider: 'Piper', body: { text }, signal, timeoutMs: 120_000, maxBytes: MAX_AUDIO_BYTES,
@@ -362,17 +365,22 @@ export function createChatApiHandler(env = {}) {
       }
       res.once('close', disconnected)
       const body = await readJsonBody(req)
+      const { characterId = 'luma' } = body
+      if (characterId !== 'luma' && characterId !== 'whale') throw new ApiError(400, 'invalid_character', '请选择有效的对话角色。')
       if (path === '/api/chat') {
-        await chatReply(body, config, connection.signal, res)
+        await chatReply(body, characterId, config, connection.signal, res)
         return
       }
       const text = validatedText(body.text, MAX_TEXT_CHARS)
       const preciseFace = body.preciseFace === true
-      if (config.ttsProvider === 'piper' && preciseFace) {
+      const useEdge = characterId === 'whale' || config.ttsProvider === 'edge'
+      if (!useEdge && preciseFace) {
         const clip = await synthesizeAligned(text, config, connection.signal)
         if (clip) return json(res, 200, clip)
       }
-      const { audio, contentType, words } = await synthesize(text, config, connection.signal, preciseFace)
+      const { audio, contentType, words } = useEdge
+        ? await synthesizeEdge(text, EDGE_VOICES[characterId], connection.signal, preciseFace)
+        : await synthesizePiper(text, config, connection.signal)
       if (words?.length) return json(res, 200, { mp3: audio.toString('base64'), words })
       res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': audio.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
       res.end(audio)

@@ -24,7 +24,9 @@ const mimeTypes = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
   '.mp4': 'video/mp4',
+  '.txt': 'text/plain; charset=utf-8',
 }
 
 function plain(res, status, message) {
