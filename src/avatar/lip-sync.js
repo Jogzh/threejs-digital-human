@@ -1,3 +1,5 @@
+import { findSpeechOnset, sampleSpeechActivity, sampleSpeechEnvelope } from '../lib/speech-envelope.js'
+
 export const mouthShapes = [
   'JawOpen', 'MouthClose', 'MouthFunnel', 'MouthPucker', 'MouthStretch',
   'MouthSmile', 'UpperLipRaise', 'LowerLipDrop', 'LipBite',
@@ -5,21 +7,26 @@ export const mouthShapes = [
 
 const rest = mouthShapes.map(() => 0)
 const pose = weights => mouthShapes.map(name => weights[name] ?? 0)
+const closureChannel = mouthShapes.indexOf('MouthClose')
 const closed = pose({ MouthClose: 1 })
-const release = pose({ JawOpen: 0.19, UpperLipRaise: 0.1, LowerLipDrop: 0.1 })
-const consonant = pose({ JawOpen: 0.18, MouthStretch: 0.08 })
+const release = pose({ JawOpen: 0.13, UpperLipRaise: 0.08, LowerLipDrop: 0.08 })
+const consonant = pose({ JawOpen: 0.16, MouthStretch: 0.06 })
+const audioMouth = pose({ JawOpen: 0.59, LowerLipDrop: 0.14 })
 const stopRelease = Symbol('stop release')
 const phones = new Map([
   ['b p m', closed],
-  ['f v', pose({ JawOpen: 0.15, LipBite: 0.8, MouthStretch: 0.12 })],
-  ['a ɑ ɐ æ', pose({ JawOpen: 0.92, UpperLipRaise: 0.26, LowerLipDrop: 0.14 })],
-  ['ɛ e ɜː', pose({ JawOpen: 0.53, MouthStretch: 0.48, MouthSmile: 0.18, UpperLipRaise: 0.25 })],
-  ['i ɪ j', pose({ JawOpen: 0.26, MouthStretch: 0.82, MouthSmile: 0.24, UpperLipRaise: 0.31 })],
-  ['ɨ ɿ ʅ ɯ ɤ ə ʌ ɚ ɝ əɹ', pose({ JawOpen: 0.39, MouthStretch: 0.14, LowerLipDrop: 0.21 })],
-  ['o ɔ ɒ', pose({ JawOpen: 0.54, MouthFunnel: 0.94, MouthPucker: 0.14 })],
-  ['u ʊ w y ʏ ɥ', pose({ JawOpen: 0.19, MouthFunnel: 0.18, MouthPucker: 0.94 })],
-  ['s z ɕ tɕ ʑ', pose({ JawOpen: 0.13, MouthStretch: 0.46, UpperLipRaise: 0.29 })],
-  ['ʂ ʃ ʐ ʒ ɹ r ɻ', pose({ JawOpen: 0.21, MouthFunnel: 0.33 })],
+  ['f v', pose({ JawOpen: 0.16, LipBite: 0.88, MouthStretch: 0.13 })],
+  ['a ɑ ɐ æ', pose({ JawOpen: 0.87, MouthFunnel: 0.12, UpperLipRaise: 0.18, LowerLipDrop: 0.26 })],
+  ['ɛ e ê ɜː', pose({ JawOpen: 0.44, MouthStretch: 0.45, UpperLipRaise: 0.22 })],
+  ['i ɪ', pose({ JawOpen: 0.2, MouthStretch: 0.78, UpperLipRaise: 0.23 })],
+  ['ɨ ɿ ʅ ɯ', pose({ JawOpen: 0.22, MouthStretch: 0.14 })],
+  ['ɤ ə ʌ ɚ ɝ əɹ', pose({ JawOpen: 0.34, MouthStretch: 0.09, LowerLipDrop: 0.16 })],
+  ['o ɔ ɒ', pose({ JawOpen: 0.44, MouthFunnel: 0.95, MouthPucker: 0.14 })],
+  ['u ʊ w', pose({ JawOpen: 0.18, MouthFunnel: 0.26, MouthPucker: 0.91 })],
+  ['y ʏ ɥ', pose({ JawOpen: 0.16, MouthFunnel: 0.42, MouthPucker: 0.75 })],
+  ['s z ɕ tɕ ʑ', pose({ JawOpen: 0.11, MouthStretch: 0.38, UpperLipRaise: 0.2 })],
+  ['ʂ ʃ ʐ ʒ ɹ r ɻ', pose({ JawOpen: 0.17, MouthFunnel: 0.31 })],
+  ['n ŋ l', pose({ JawOpen: 0.24, MouthStretch: 0.09 })],
   ['^ $ sil , ， 。 ! ！ ? ？', rest],
 ].flatMap(([group, weights]) => group.split(' ').map(phone => [phone, weights])))
 
@@ -44,10 +51,15 @@ function phonePoses(segments) {
     let weights = phones.get(phone)
     if (phone === stopRelease || phone === 'ˈ' || phone === 'ˌ' || phone === 'h' || phone === 'ʰ') {
       weights = mix(previous === closed ? release : previous, following[index], 0.48)
+    } else if (phone === 'j') {
+      weights = mix(phones.get('i'), following[index], 0.65)
+    } else if (phone === 'i' && segments[index + 1]?.phone === '.') {
+      // eSpeak writes the apical vowels in shi/zi/si as i followed by a dot.
+      weights = phones.get('ɨ')
     } else if (/^[1-5ɜːˑ.˥˦˧˨˩-]$/u.test(phone)) {
       weights = previous
     } else if (phone === ' ') {
-      weights = end - start >= 0.11 ? rest : mix(previous === closed ? release : previous, rest, 0.3)
+      weights = end - start >= 0.075 ? rest : mix(previous === closed ? release : previous, rest, 0.52)
     }
     poses.push(weights ?? consonant)
   }
@@ -91,6 +103,53 @@ export function createFaceTrack(phonemes) {
   times.push(start)
   weights.push(...rest)
   return { times, weights: new Float32Array(weights) }
+}
+
+export function createWordFaceTrack(words, envelope) {
+  if (!Array.isArray(words) || !words.length) return null
+  const phonemes = []
+  let cursor = 0
+  for (const word of words) {
+    const { start, end, phones: pronunciation } = word ?? {}
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end <= cursor) continue
+    if (!Array.isArray(pronunciation) || pronunciation.some(entry => !Array.isArray(entry) ||
+      typeof entry[0] !== 'string' || !Number.isFinite(entry[1]) || entry[1] <= 0)) return null
+    let first = Math.max(start, cursor)
+    if (envelope && (!cursor || first - cursor >= 0.1)) {
+      // Edge's first word after a pause can include a quiet lead-in.
+      const onset = findSpeechOnset(envelope, first, end - 0.035)
+      const firstPhone = pronunciation[0]?.[0]
+      const lead = firstPhone === 'p' || firstPhone === 'm' ? 0.037 : 0.018
+      first = Math.max(first, onset - lead)
+    }
+    if (first > cursor) phonemes.push([first, first - cursor >= 0.075 ? 'sil' : ' '])
+
+    const total = pronunciation.reduce((sum, [, weight]) => sum + weight, 0)
+    let elapsed = 0
+    for (const [index, [phone, weight]] of pronunciation.entries()) {
+      elapsed += weight
+      const boundary = index === pronunciation.length - 1 ? end : first + (end - first) * elapsed / total
+      phonemes.push([boundary, phone])
+    }
+    if (!pronunciation.length) phonemes.push([end, 'sil'])
+    cursor = end
+  }
+  return createFaceTrack(phonemes)
+}
+
+export function sampleAudioMouth({ audio, track, envelope }, out) {
+  const time = audio.currentTime
+  if (track) {
+    sampleFaceTrack(track, time, out)
+    if (!envelope) return
+    const activity = sampleSpeechActivity(envelope, time)
+    for (let channel = 0; channel < out.length; channel++) {
+      if (channel !== closureChannel) out[channel] *= activity
+    }
+  } else {
+    const opening = sampleSpeechEnvelope(envelope, time)
+    for (let channel = 0; channel < out.length; channel++) out[channel] = audioMouth[channel] * opening
+  }
 }
 
 export function sampleFaceTrack(track, time, out) {

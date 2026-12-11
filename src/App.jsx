@@ -12,6 +12,7 @@ import lipSampleUrl from './assets/luma-lip-sync.wav?url'
 const AvatarScene = lazy(() => import('./components/AvatarScene'))
 const introduction = '你好，我是 Luma。很高兴见到你，今天想聊些什么？'
 const lipSampleClip = { audio: lipSampleUrl, phonemes: lipSample.phonemes, engine: 'piper' }
+const syncLabels = { phoneme: '音素同步', word: '词级对齐', audio: '节奏同步' }
 
 function useService() {
   const [service, setService] = useState(null)
@@ -53,7 +54,7 @@ function AvatarPanel({ thinking, voice, voiceProvider, actions }) {
   const testing = active?.id === 'sample'
   const testingLips = active?.id === 'lip-sample'
   const canPreviewLips = actions.ready && typeof Audio !== 'undefined'
-  const syncStatus = speaking && active.aligned ? ' · 音素同步' : ''
+  const syncStatus = speaking && active.sync ? ` · ${syncLabels[active.sync]}` : ''
 
   return (
     <section className="avatar-panel card" aria-label="数字人 Luma">

@@ -1,6 +1,7 @@
 import { once } from 'node:events'
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts'
 import { readSse } from '../src/lib/sse.js'
+import { pronounceEdgeWords, readEdgeBoundaries } from './edge-pronunciation.js'
 
 const DEFAULT_PROMPT = '你是 Luma，一个友好、善于倾听的数字人伙伴。默认用自然的中文交流，先用一个简短完整的句子回应重点，再用一到三个短段落展开，适合直接朗读。'
 const MAX_BODY_BYTES = 1024 * 1024
@@ -269,10 +270,11 @@ async function chatReply(body, config, signal, res) {
   if (!signal.aborted) res.end(sseEvent({ done: true }))
 }
 
-async function synthesizeEdge(text, signal) {
+async function synthesizeEdge(text, signal, preciseFace) {
   const tts = new MsEdgeTTS({ connectionTimeoutMs: 10_000, synthesisTimeoutMs: 120_000 })
   let audioStream
   const chunks = []
+  const boundaries = []
   let size = 0
   const close = () => {
     audioStream?.destroy()
@@ -281,9 +283,12 @@ async function synthesizeEdge(text, signal) {
   signal.addEventListener('abort', close, { once: true })
   try {
     signal.throwIfAborted()
-    await tts.setMetadata(EDGE_VOICE, EDGE_OUTPUT_FORMAT)
+    await tts.setMetadata(EDGE_VOICE, EDGE_OUTPUT_FORMAT, { wordBoundaryEnabled: preciseFace })
     signal.throwIfAborted()
-    audioStream = tts.toStream(text).audioStream
+    const streams = tts.toStream(text)
+    audioStream = streams.audioStream
+    // msedge-tts closes the metadata stream with the audio, without emitting end on it.
+    streams.metadataStream?.on('data', chunk => boundaries.push(...readEdgeBoundaries(chunk)))
     for await (const chunk of audioStream) {
       signal.throwIfAborted()
       size += chunk.length
@@ -291,7 +296,8 @@ async function synthesizeEdge(text, signal) {
       chunks.push(Buffer.from(chunk))
     }
     if (!size) throw new Error('Edge TTS 未返回音频。')
-    return { audio: Buffer.concat(chunks, size), contentType: 'audio/mpeg' }
+    const words = boundaries.length ? pronounceEdgeWords(text, boundaries) : []
+    return { audio: Buffer.concat(chunks, size), contentType: 'audio/mpeg', words }
   } catch (error) {
     if (error instanceof ApiError || signal.aborted) throw error
     throw new ApiError(502, 'tts_unavailable', 'Edge TTS 暂时无法合成语音，请稍后重试。')
@@ -319,8 +325,8 @@ async function synthesizeAligned(text, config, signal) {
   return null
 }
 
-async function synthesize(text, config, signal) {
-  if (config.ttsProvider === 'edge') return synthesizeEdge(text, signal)
+async function synthesize(text, config, signal, preciseFace) {
+  if (config.ttsProvider === 'edge') return synthesizeEdge(text, signal, preciseFace)
   if (!config.piperUrl) throw new ApiError(503, 'voice_unconfigured', '请在服务端配置有效的 PIPER_URL 并启动 Piper，或使用浏览器朗读。')
   const audio = await forwardJson({
     url: config.piperUrl, provider: 'Piper', body: { text }, signal, timeoutMs: 120_000, maxBytes: MAX_AUDIO_BYTES,
@@ -361,11 +367,13 @@ export function createChatApiHandler(env = {}) {
         return
       }
       const text = validatedText(body.text, MAX_TEXT_CHARS)
-      if (config.ttsProvider === 'piper' && body.preciseFace === true) {
+      const preciseFace = body.preciseFace === true
+      if (config.ttsProvider === 'piper' && preciseFace) {
         const clip = await synthesizeAligned(text, config, connection.signal)
         if (clip) return json(res, 200, clip)
       }
-      const { audio, contentType } = await synthesize(text, config, connection.signal)
+      const { audio, contentType, words } = await synthesize(text, config, connection.signal, preciseFace)
+      if (words?.length) return json(res, 200, { mp3: audio.toString('base64'), words })
       res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': audio.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
       res.end(audio)
     } catch (error) {

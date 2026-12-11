@@ -4,7 +4,7 @@ import { Group, MathUtils } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { sampleAction } from '../avatar/actions'
-import { mouthShapes, sampleFaceTrack } from '../avatar/lip-sync'
+import { mouthShapes, sampleAudioMouth } from '../avatar/lip-sync'
 import { rigNeck } from '../avatar/neck-rig'
 import modelUrl from '../assets/luma-upper-body.glb?url'
 
@@ -100,13 +100,13 @@ export default function LumaPortrait({ talking, thinking, playback, facePlayback
       eye.morphTargetInfluences[Look] = MathUtils.lerp(eye.morphTargetInfluences[Look], glance ? 1 - blink : 0, ease)
     }
 
-    const aligned = !reducedMotion && facePlayback.current
-    const opening = talking && !aligned && !reducedMotion ? Math.abs(Math.sin(time * 9.6) * Math.cos(time * 2.1)) : 0
-    if (aligned) sampleFaceTrack(aligned.track, aligned.audio.currentTime, faceWeights)
+    const face = !reducedMotion && facePlayback.current
+    const opening = talking && !face && !reducedMotion ? 0.65 * Math.abs(Math.sin(time * 9.6) * Math.cos(time * 2.1)) : 0
+    if (face) sampleAudioMouth(face, faceWeights)
     else faceWeights.fill(0)
 
-    const face = mouthMeshes[0]
-    const speak = aligned || reducedMotion ? 0 : MathUtils.damp(face.weights[face.speak], opening, 22, delta)
+    const mouth = mouthMeshes[0]
+    const speak = face || reducedMotion ? 0 : MathUtils.damp(mouth.weights[mouth.speak], opening, 22, delta)
     for (const { weights, speak: index, shapes } of mouthMeshes) {
       weights[index] = speak
       for (let channel = 0; channel < shapes.length; channel++) weights[shapes[channel]] = faceWeights[channel]

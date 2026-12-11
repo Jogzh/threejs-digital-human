@@ -1,4 +1,5 @@
-import { createFaceTrack } from '../avatar/lip-sync'
+import { createFaceTrack, createWordFaceTrack } from '../avatar/lip-sync'
+import { readSpeechEnvelope } from './speech-envelope'
 
 let activePlayback
 
@@ -20,16 +21,26 @@ export async function prepareServerVoice(text, signal) {
     signal,
   })
   const type = response.headers.get('content-type') ?? ''
-  if (response.ok && type.startsWith('application/json')) {
-    const { wav, phonemes } = await response.json()
+  if (!response.ok) throw new Error('服务端语音服务暂时不可用。')
+  if (type.startsWith('application/json')) {
+    const { wav, phonemes, mp3, words } = await response.json()
     if (signal.aborted) return null
-    const bytes = Uint8Array.from(atob(wav), character => character.charCodeAt(0))
-    return { audio: new Blob([bytes], { type: 'audio/wav' }), phonemes, engine: 'piper' }
+    const bytes = Uint8Array.from(atob(wav ?? mp3), character => character.charCodeAt(0))
+    const audio = new Blob([bytes], { type: wav ? 'audio/wav' : 'audio/mpeg' })
+    const envelope = await readSpeechEnvelope(audio, signal)
+    if (signal.aborted) return null
+    const phonemeTrack = createFaceTrack(phonemes)
+    const track = phonemeTrack ?? createWordFaceTrack(words, envelope)
+    const sync = phonemeTrack ? 'phoneme' : track ? 'word' : 'audio'
+    return { audio, track, envelope, engine: wav ? 'piper' : 'edge', sync }
   }
-  if (response.ok && type.startsWith('audio/')) {
+  if (type.startsWith('audio/')) {
     const audio = await response.blob()
     if (signal.aborted) return null
-    if (audio.size) return { audio }
+    if (audio.size) {
+      const envelope = await readSpeechEnvelope(audio, signal)
+      return signal.aborted ? null : { audio, envelope, sync: 'audio' }
+    }
   }
   throw new Error('服务端语音服务暂时不可用。')
 }
@@ -38,7 +49,12 @@ async function playClip(clip, signal, onStart, engine) {
   if (signal.aborted) return false
   const audio = new Audio()
   const objectUrl = typeof clip.audio === 'string' ? null : URL.createObjectURL(clip.audio)
-  const track = createFaceTrack(clip.phonemes)
+  const track = clip.track ?? createFaceTrack(clip.phonemes)
+  const face = track || clip.envelope ? { audio, track, envelope: clip.envelope, sync: clip.sync ?? 'phoneme' } : null
+  if (face && typeof clip.audio === 'string') {
+    // Keep the bundled preview playable immediately on the click that starts it.
+    void readSpeechEnvelope(clip.audio, signal).then(envelope => { face.envelope = envelope })
+  }
   let onAbort
   try {
     audio.src = objectUrl ?? clip.audio
@@ -48,7 +64,7 @@ async function playClip(clip, signal, onStart, engine) {
         resolve(false)
       }
       signal.addEventListener('abort', onAbort, { once: true })
-      audio.onplaying = () => onStart(clip.engine ?? engine, track ? { audio, track } : null)
+      audio.onplaying = () => onStart(clip.engine ?? engine, face)
       audio.onended = () => resolve(true)
       audio.onerror = () => reject(new Error('音频播放失败，请点「朗读」重试。'))
       audio.play().catch(reject)

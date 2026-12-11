@@ -29,13 +29,15 @@ npm run dev
 
 点击 Luma 旁的「口型试听」，可以在面部近景观看内置的 Piper 华妍样片「爸爸买葡萄。妈妈泡茶。」。Luma 根据音频播放进度驱动闭唇、圆唇、嘴角拉伸和下颌等 9 个形变，发音时点由 Piper 合成模型估计。
 
+默认的云夏声线使用同段音频的词时间和普通话读音推算口型，并根据实际发声位置校正停顿。自动朗读和「试听声音」会显示「词级对齐」。
+
 在 `.env.local` 设置 `TTS_PROVIDER=piper` 和 `PIPER_URL=http://127.0.0.1:5000`，并重启网页服务。然后在单独终端运行以下命令，对话和「试听声音」会自动使用音素同步。首次启动会在 `.voice/venv` 安装 `onnx`。正在同步时，语音面板会显示「音素同步」。
 
 ```sh
 npm run voice -- --aligned
 ```
 
-服务默认监听 `127.0.0.1:5000`。使用其他端口时，在 `.env.local` 更新 `PIPER_URL` 并重启网页服务。配置为 Edge TTS 时，页面用云夏声线和基础口型。使用仅提供音频的 Piper 服务时，也使用基础口型。系统启用「减少动态效果」时，面部在朗读期间保持静止。
+服务默认监听 `127.0.0.1:5000`。使用其他端口时，在 `.env.local` 更新 `PIPER_URL` 并重启网页服务。只有音频可用时，页面根据响度驱动嘴部张合并显示「节奏同步」。系统启用「减少动态效果」时，面部在朗读期间保持静止。
 
 ## 中文语音
 
@@ -86,4 +88,4 @@ npm start
 | --- | --- |
 | `GET /api/health` | 返回模型名、凭据是否已配置以及所选语音引擎 |
 | `POST /api/chat` | 接收 `{ "messages": [{ "role": "user", "content": "你好" }] }`，默认返回 `{ "content": "…" }`。加入 `"stream": true` 后返回 `text/event-stream`，每个事件为 `{ "delta": "…" }`，结束事件为 `{ "done": true }`，错误事件带有 `error` 字段。 |
-| `POST /api/tts` | 接收 `{ "text": "你好，我是 Luma。" }`，返回 `audio/mpeg` 或 `audio/wav`。使用 Piper 时，带有 `"preciseFace": true` 且对齐服务可用的请求会返回 JSON，包含 Base64 WAV `wav` 和 `[结束秒数, 音素, 可选的爆破音释放秒数]` 序列 `phonemes`。 |
+| `POST /api/tts` | 接收 `{ "text": "你好，我是 Luma。" }`，返回 `audio/mpeg` 或 `audio/wav`。请求加入 `"preciseFace": true` 且有口型信息时返回 JSON。Edge 返回 Base64 MP3 `mp3` 和 `words`，每个词包含起止秒数 `start`、`end` 以及由拼音推算的 `[音素, 时长权重]` 序列 `phones`。Piper 返回 Base64 WAV `wav` 和 `[结束秒数, 音素, 可选的爆破音释放秒数]` 序列 `phonemes`。 |

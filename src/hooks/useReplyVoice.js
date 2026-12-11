@@ -97,7 +97,7 @@ export function useReplyVoice(voiceProvider) {
         onStart: (engine, facialAnimation) => {
           if (current.current !== playback) return
           facePlayback.current = facialAnimation
-          setActive({ id: playback.id, playing: true, engine, aligned: Boolean(facialAnimation) })
+          setActive({ id: playback.id, playing: true, engine, sync: facialAnimation?.sync })
         },
       })
     } finally {
