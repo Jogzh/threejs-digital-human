@@ -167,6 +167,7 @@ svg { flex-shrink: 0; }
 
 @media (max-width: 900px) and (min-width: 741px) {
   .panels { gap: 14px; grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); }
+  .avatar-panel, .chat { height: clamp(530px, calc(100svh - 238px), 74vw); }
   .identity { padding-inline: 5px; }
   .identity-title { gap: 7px; }
 }

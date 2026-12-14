@@ -17,18 +17,15 @@
   background: radial-gradient(ellipse at 48% 28%, #f9fdfb, transparent 66%),
     linear-gradient(160deg, #d7ebef 0%, #e2eff0 58%, #c3dfe3 100%);
 }
-.studio[data-character='whale'] .avatar-viewport:not([data-close-up])::before {
-  content: '';
-  position: absolute;
-  left: 50%; bottom: 2%; width: 35%; height: 5%;
-  transform: translateX(-50%);
-  background: radial-gradient(ellipse, #678f9e66 0%, transparent 68%);
+.studio[data-character='whale'] .avatar-viewport:not([data-close-up]) canvas {
+  background: radial-gradient(ellipse var(--shadow-radius) calc(var(--shadow-radius) * .13) at 50% var(--floor-y), #678f9e66, transparent);
 }
 .avatar-viewport[data-static] { cursor: default; }
 .avatar-viewport:focus-visible { outline: 2px solid #7962ae; outline-offset: -3px; }
 .avatar-viewport .avatar-render { position: absolute !important; inset: 0; }
 .avatar-viewport canvas { display: block; touch-action: pan-y; }
 .avatar-poster { position: absolute; inset: 0; background-position: bottom center; background-repeat: no-repeat; background-size: contain; }
+.studio[data-character='whale'] .avatar-poster { background-position: center; }
 .avatar-viewport[data-static] ~ :is(.view-label, .rotate-hint) { display: none; }
 .avatar-static-indicator {
   position: absolute;

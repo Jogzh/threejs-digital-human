@@ -21,6 +21,7 @@ export const characters = {
     lipSample: { ...whaleSample, audio: whaleAudio, engine: 'edge' },
     poster: whalePoster, view: '全身像',
     description: '海蓝色长发，穿白围裙和深蓝女仆裙，身后有一条鲸尾',
-    framing: { width: 2.82, height: 3.84, bottom: -0.13 }, closeUp: { width: 2.84, height: 2.42, centerY: 2.39 },
+    // Turning mid-gesture sweeps the fins and curls out to 1.66 units from the axis.
+    framing: { width: 3.43, height: 3.9, centerY: 1.82 }, closeUp: { width: 2.84, height: 2.42, centerY: 2.39 },
   },
 }

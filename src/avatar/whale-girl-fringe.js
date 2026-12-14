@@ -1,5 +1,5 @@
 import {
-  CanvasTexture, DoubleSide, Mesh, MeshBasicMaterial, Shape, ShapeGeometry, SRGBColorSpace, Vector2,
+  CanvasTexture, DoubleSide, MathUtils, Mesh, MeshBasicMaterial, Shape, ShapeGeometry, SRGBColorSpace, Vector2,
 } from 'three'
 import { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js'
 import { colorMix, limit, mix, surface } from './whale-girl-geometry.js'
@@ -54,15 +54,15 @@ function paintLocks() {
     for (const [at, colour] of stops) g.addColorStop(at, colour)
     return g
   }
-  const base = gradient([[0, '#4d5996'], [.27, '#5363a3'], [.61, '#5665a7'], [1, '#616aaa']], 95, 418)
+  const base = gradient([[0, '#485b99'], [.27, '#5063a3'], [.61, '#5566a7'], [1, '#52619d']], 95, 418)
   ctx.fillStyle = base
   ctx.fillRect(48, 80, 450, 432)
-  const blueEnds = gradient([[0, '#445394'], [.28, '#5267ae'], [.80, '#6d93d3'], [1, '#799ddd']], 395, 495)
+  const blueEnds = gradient([[0, '#28376b'], [.27, '#465d9d'], [.78, '#638acc'], [1, '#80a6e2']], 395, 495)
   for (const curl of [curlLeft, curlRight]) {
     tint(ctx, blueEnds, curl)
     tint(ctx, '#171d40', curl, 3.0)
   }
-  const tip = gradient([[0, '#51609f'], [.49, '#5362a1'], [.70, '#5c6bab'], [.89, '#777eb5'], [1, '#888abc']], 108, 356)
+  const tip = gradient([[0, '#4c5e9e'], [.49, '#5162a2'], [.70, '#5c6bab'], [.89, '#747cb2'], [1, '#8488bc']], 108, 356)
   tint(ctx, tip, center)
   // Frontal outlines taper into the broad unbroken crown above the face.
   tint(ctx, '#1d2144', `M 218 245 C 222 287 226 321 245 342 Q 253 350 267 354
@@ -72,6 +72,8 @@ function paintLocks() {
   tint(ctx, '#3f4b81', 'M 240 268 Q 243 317 267 354 Q 249 332 244 312 Z')
   tint(ctx, base, left)
   tint(ctx, base, right)
+  tint(ctx, '#3e4f8e', 'M 173 397 Q 119 377 121 315 Q 113 384 150 417 L 137 403 Q 160 419 190 422 Z')
+  tint(ctx, '#3d508d', 'M 396 394 Q 430 382 444 337 Q 445 385 421 407 Q 440 399 452 382 Q 427 415 377 426 Z')
   tint(ctx, '#1c2143', 'M 250 150 C 216 183 221 230 218 247 C 207 275 181 328 165 337 C 170 368 182 390 197 395 Q 188 400 174 394 Q 177 411 190 422 Q 162 420 137 403 L 150 417 Q 119 404 113 381 L 110 402 Q 91 377 95 293 C 83 320 72 347 89 357 Q 81 363 74 353 C 59 341 69 299 78 274', 2.9)
   tint(ctx, '#171e3e', 'M 321 131 C 379 172 405 266 401 332 Q 391 385 367 400 Q 377 406 394 397 Q 390 412 376 426 Q 402 425 426 410 L 417 423 Q 443 412 454 386 L 448 411 Q 475 375 470 317', 2.9)
   tint(ctx, '#273462', 'M 275 129 Q 254 107 230 130 Q 210 149 192 179 Q 231 130 275 129 Z')
@@ -99,7 +101,7 @@ function paintLocks() {
   for (const [x,y,rx,ry,r] of glints) {
     ctx.beginPath()
     ctx.ellipse(x, y, rx, ry, r, 0, Math.PI * 2)
-    ctx.fillStyle = '#8290cf'
+    ctx.fillStyle = '#8293cf'
     ctx.fill()
   }
   // Fine eyebrow shadows show through the two little V-shaped openings in the fringe.
@@ -118,14 +120,14 @@ function shellDepth(px, py, middle) {
   // then a return behind the jaw. The temples continue around both cheeks.
   const ring = Math.sqrt(Math.max(.015, 1 - (Math.max(0, y + .02) / .866) ** 2))
   const crossSection = Math.max(.015, 1 - (x / (.938 * ring)) ** 2)
-  const dome = -.040 + .865 * ring * Math.sqrt(crossSection)
+  const dome = -.042 + .868 * ring * Math.sqrt(crossSection)
   const across = Math.abs((px - 288) / 235)
   const turn = limit((py - 166) / 132)
   const cheek = .070 * Math.exp(-(((py - 394) / 31) ** 2))
-  const temple = .700 - .921 * Math.min(across, .55) - .35 * Math.max(0, across - .55)
-    + cheek + .075 * limit((py - 418) / 65)
-  const tipReturn = .052 * limit((py - 291) / 61)
-  const forelock = .745 - .64 * across - tipReturn
+  const temple = .720 - .875 * Math.min(across, .55) - .36 * Math.max(0, across - .55)
+    + cheek + .089 * MathUtils.smoothstep(py, 418, 488)
+  const tipReturn = .070 * MathUtils.smoothstep(py, 280, 357)
+  const forelock = .808 - .61 * Math.hypot(across, .055) - tipReturn
   const z = mix(dome, middle ? forelock : temple, turn * turn * (3 - 2 * turn))
   const skin = faceDepth((px - 288) / 235, y)
   return Math.max(skin + .026, z)
@@ -133,6 +135,10 @@ function shellDepth(px, py, middle) {
 
 function meshLock(kit, parent, path, lift, name, material) {
   const middle = path === center
+  const curl = path === curlLeft || path === curlRight
+  // The cheek curls come forward of the puff sleeves as they fall. Keeping the
+  // root tucked under the fringe gives the chin room to dip between them.
+  const depth = (x, y) => shellDepth(x, y, middle) + lift + (curl ? .155 * MathUtils.smoothstep(y, 391, 443) : 0)
   const outline = document.createElementNS('http://www.w3.org/2000/svg', 'path')
   outline.setAttribute('d', path)
   const length = outline.getTotalLength()
@@ -149,7 +155,7 @@ function meshLock(kit, parent, path, lift, name, material) {
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), y = position.getY(i)
     uv.setXY(i, (x - 48) / 450, 1 - (y - 80) / 432)
-    position.setXYZ(i, (x - 288) / 235, (280 - y) / 235, shellDepth(x, y, middle) + lift)
+    position.setXYZ(i, (x - 288) / 235, (280 - y) / 235, depth(x, y))
   }
   curved.computeVertexNormals()
   const mesh = new Mesh(curved, material)
@@ -157,27 +163,33 @@ function meshLock(kit, parent, path, lift, name, material) {
   parent.add(mesh)
   kit.add(parent, surface(count, 3, (u, v) => {
     const { x, y } = border[Math.round(u * count) % count]
-    const thickness = .014 * limit((y - 211) / 65)
-    return [(x - 288) / 235, (280 - y) / 235, shellDepth(x, y, middle) + lift - thickness * v]
-  }, (u,v) => colorMix('#292d51', '#52609e', v)))
+    const tip = middle ? 358 : curl ? 497 : 421
+    const thickness = (middle ? .048 : .035) * MathUtils.smoothstep(y, 185, 276) * (1 - MathUtils.smoothstep(y, tip - 22, tip))
+    return [(x - 288) / 235, (280 - y) / 235, depth(x, y) - thickness * v]
+  }, (u, v) => colorMix('#323964', '#485997', v)))
 }
 
 function temple(kit, head, side) {
   // Sections from the outer edge of each cheek lock to the hair over the ear.
   // These cross-sections close the band between the front and profile drawings.
   const rings = [[117, 205, 360, .51], [146, 156, 395, .65], [184, 126, 422, .77],
-    [221, 109, 447, .85], [265, 102, 456, .892], [306, 102, 461, .898],
-    [345, 108, 459, .89], [375, 116, 453, .866], [395, 127, 442, .837], [408, 146, 425, .79]]
-  kit.add(head, surface(28, (rings.length - 1) * 3, (u, v) => {
+    [221, 109, 447, .85], [265, 102, 456, .895], [306, 102, 461, .897],
+    [345, 108, 459, .886], [375, 116, 453, .868], [395, 127, 442, .842], [408, 146, 425, .78]]
+  kit.add(head, surface(32, (rings.length - 1) * 4, (u, v) => {
     const step = v * (rings.length - 1), i = Math.min(rings.length - 2, Math.floor(step))
     const a = rings[i], b = rings[i + 1], blend = step - i, index = side < 0 ? 1 : 2
     const py = mix(a[0], b[0], blend), px = mix(a[index], b[index], blend)
     const frontX = Math.abs((px - 288) / 235), radius = mix(a[3], b[3], blend)
-    const x = mix(frontX, radius, Math.sin(u * Math.PI / 1.7))
-    const z = mix(shellDepth(px, py, false) - .012, -.38, u)
-    const tips = 14 * Math.sin(Math.PI * u) + 8 * Math.sin(3 * Math.PI * u)
+    const ear = MathUtils.smoothstep(py, 315, 352)
+    const x = mix(frontX - .024, radius, Math.sin(u * Math.PI / 1.65))
+    const reach = mix(-.375, .048, ear)
+    const z = mix(shellDepth(px, py, false) - .025, reach, u)
+    const tips = 9 * Math.sin(1.55 * Math.PI * u) - 24 * u ** 2
     return [side * x, (280 - py - tips * v ** 4) / 235, z]
-  }, (u, v) => colorMix('#5564a3', '#465591', .28 * u + .2 * v)))
+  }, (u, v) => {
+    const ridge = MathUtils.smoothstep(v, .39, .95) * (.44 * u + .46 * u ** 8)
+    return colorMix('#5062a2', '#242f61', ridge)
+  }))
 }
 
 export function fringe(kit, head) {

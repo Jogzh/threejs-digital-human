@@ -60,16 +60,21 @@ function createSkin(head) {
   }
   const geometry = surface(112, last * 3, point, (u, v) => {
     const [x, y] = point(u, v)
-    const cheek = Math.exp(-(((Math.abs(x) - 0.392) / 0.138) ** 2 + ((y + 0.51) / 0.088) ** 2))
-    const warmth = limit(0.12 * Math.sin(u * tau) ** 2 + 0.88 * cheek * Math.max(0, Math.cos(u * tau)))
-    return colorMix('#fcf1eb', '#f9cabb', warmth)
+    const temple = smoothstep(0.28, 0.59, Math.abs(x))
+    const fringe = smoothstep(-0.27, 0.02, y)
+    return colorMix('#fff4ed', '#eca99f', 0.16 * temple + 0.25 * fringe)
   })
   const skinPaint = new MeshBasicMaterial({ vertexColors: true, toneMapped: false })
+  const blush = { value: 0 }
   // Put the inside edge of the jaw stroke on the visible skin. A collar directly
   // behind the chin can cover the rear half of an inverted-hull outline.
   skinPaint.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
+    shader.uniforms.blush = blush
+    shader.vertexShader = 'uniform float blush;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
+      vec2 cheek = (vec2(abs(position.x), position.y) - vec2(.388, -.485)) / vec2(.145, .083);
+      float warmth = exp(-dot(cheek, cheek)) * smoothstep(.0, .26, position.z);
+      vColor.rgb = mix(vColor.rgb, vec3(.97, .35, .30), warmth * (.36 + .4 * blush));
       vec3 eyeRay = isOrthographic ? vec3(0., 0., 1.) : normalize(-mvPosition.xyz);
       float facing = dot(normalize(normalMatrix * normal), eyeRay);
       float chin = smoothstep(.50, .58, -position.y) * (1. - smoothstep(.125, .197, facing));
@@ -84,6 +89,7 @@ function createSkin(head) {
   outline.scale.set(1.012, 1.014, 1.010)
   outline.position.y = -0.002
   head.add(outline)
+  return blush
 }
 
 function drawing(width, height, draw) {
@@ -119,11 +125,6 @@ const irisInner = 'M431 469 Q454 464 476 470 Q483 478 482.2 493.5 Q481.8 509 475
 const eyeBox = { x: 407, y: 397, width: 108, height: 136, scale: 3 }
 
 function paintIris(ctx, side) {
-  const sclera = ctx.createLinearGradient(0, 467, 0, 518)
-  sclera.addColorStop(0, '#d7c8d1')
-  sclera.addColorStop(0.52, '#fffaf5')
-  sclera.addColorStop(1, '#fff8f2')
-  fill(ctx, sclera, 'M417 477 Q448 459 481 469 Q496 473 496 484 Q492 502 478 517 Q469 527 451 525 Q435 525 429 516 Q419 504 418 491Z')
   ctx.save()
   ctx.translate(455, 0)
   ctx.scale(side < 0 ? 0.93 : 1, 1)
@@ -163,9 +164,12 @@ function paintIris(ctx, side) {
 
 // Right eye in the front elevation. The third coordinate on each point is the
 // height of that same stroke on the resting, closed lid from the idle animation.
-function lashes(ctx, blink, side) {
+function lashes(ctx, blink, side, smile) {
   const line = new Path2D()
-  const p = (x, openY, shutY) => [x, mix(openY, shutY, blink)]
+  const p = (x, openY, shutY) => {
+    const arch = 1 - ((x - 460) / 43) ** 2
+    return [x, mix(openY, shutY - smile * (17 * arch + 2), blink)]
+  }
   line.moveTo(...p(417, 477.0, 503))
   line.quadraticCurveTo(...p(419, 472, 502.4), ...p(423, 469, 502))
   line.lineTo(...p(419.5, 470.2, 500.8))
@@ -207,6 +211,11 @@ function createEye(parent, side) {
   const ctx = map.image.getContext('2d')
   ctx.scale(scale, scale)
   ctx.translate(-x, -y)
+  const sclera = new Path2D('M417 477 Q448 459 481 469 Q496 473 496 484 Q492 502 478 517 Q469 527 451 526 Q434 525 428 516 Q419 504 418 491Z')
+  const white = ctx.createLinearGradient(0, 467, 0, 518)
+  white.addColorStop(0, '#c8b9c8')
+  white.addColorStop(0.54, '#fffefd')
+  white.addColorStop(1, '#fff8f2')
   const geometry = surface(32, 28, (u, v) => {
     const px = side > 0 ? x + u * width : 776 - (x + (1 - u) * width)
     const py = y + (1 - v) * height
@@ -220,12 +229,19 @@ function createEye(parent, side) {
   const eye = new Mesh(geometry, new MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }))
   eye.name = side > 0 ? 'EyeRight' : 'EyeLeft'
   parent.add(eye)
-  let lastFrame = -1
-  return value => {
-    const frame = Math.round(limit(value) * 40)
-    if (frame === lastFrame) return
-    lastFrame = frame
-    const blink = frame / 40
+  let lastBlink, lastX, lastY, lastSmile
+  return (value, gazeX, gazeY, expression) => {
+    // Keep the highlights on the iris. Only upload a new texture when a painted
+    // feature has moved by at least one texel on the original illustration.
+    const blink = Math.round(limit(value) * 40) / 40
+    const dx = Math.round(side * gazeX * 6 * scale) / scale
+    const dy = Math.round(-gazeY * 4 * scale) / scale
+    const smile = blink > 0 ? Math.round(expression * 20) / 20 : 0
+    if (lastBlink === blink && lastX === dx && lastY === dy && lastSmile === smile) return
+    lastBlink = blink
+    lastX = dx
+    lastY = dy
+    lastSmile = smile
     ctx.clearRect(x, y, width, height)
     if (blink < 1) {
       // The upper lid descends over a stationary pupil. The lower lid travels a
@@ -233,12 +249,15 @@ function createEye(parent, side) {
       ctx.save()
       ctx.beginPath()
       ctx.moveTo(411, mix(475.7, 501, blink))
-      ctx.bezierCurveTo(439, mix(455, 505, blink), 478, mix(457.7, 506, blink), 507, mix(480, 496.4, blink))
+      ctx.bezierCurveTo(439, mix(455, 505 - 24 * smile, blink), 478, mix(457.7, 506 - 24 * smile, blink), 507, mix(480, 496.4, blink))
       ctx.lineTo(507, mix(531, 497, blink))
-      ctx.quadraticCurveTo(457, mix(538, 510, blink), 411, mix(529, 501.2, blink))
+      ctx.quadraticCurveTo(457, mix(538, 510 - 38 * smile, blink), 411, mix(529, 501.2, blink))
       ctx.closePath()
       ctx.clip()
-      ctx.drawImage(iris, x, y, width, height)
+      ctx.clip(sclera)
+      ctx.fillStyle = white
+      ctx.fillRect(x, y, width, height)
+      ctx.drawImage(iris, x + dx, y + dy, width, height)
       ctx.restore()
     }
     ctx.save()
@@ -247,7 +266,7 @@ function createEye(parent, side) {
     fill(ctx, '#caa0a0', 'M418.5 455 Q432.4 445.3 449.7 450.9 Q433.4 448.5 418.5 455Z')
     ctx.restore()
     fill(ctx, '#30253a', 'M416 408.5 Q427 401.5 442 406 Q461 409.5 470.3 417.8 Q455 411.0 442 409.4 Q427.1 406.2 416 410.4Z')
-    lashes(ctx, blink, side)
+    lashes(ctx, blink, side, smile)
     map.needsUpdate = true
   }
 }
@@ -255,12 +274,12 @@ function createEye(parent, side) {
 function createMouth(parent) {
   const centerX = faceX(384.4), centerY = faceY(544.4)
   const centerZ = depth(centerX, centerY)
-  function lip(u, v, jaw, round, stretch) {
+  function lip(u, v, jaw, round, stretch, smile = 0) {
     const q = u * 2 - 1
     const curve = Math.max(0, 1 - q * q)
-    const px = 384.4 + q * (4.4 + 20.4 * jaw - 2.9 * round + 11.4 * stretch)
-    const baseline = 545.25 - 1.65 * curve - 7.0 * jaw - 1.7 * stretch * q * q
-    const upper = baseline - (0.97 + 5.8 * jaw + 2.7 * round + 1.0 * stretch) * curve ** 0.40
+    const px = 384.4 + q * (4.4 + 20.4 * jaw - 2.9 * round + 11.4 * stretch + 11.6 * smile)
+    const baseline = 545.25 - 1.65 * curve - 7.0 * jaw - 1.7 * stretch * q * q + smile * (3.6 - 9.5 * q * q)
+    const upper = baseline - (0.97 + 5.8 * jaw + 2.7 * round + stretch + 0.67 * smile) * curve ** 0.40
     const lower = baseline + (0.75 + 24.0 * jaw + 2.8 * round + 1.7 * stretch) * curve ** 0.71
     const x = faceX(px), y = faceY(mix(lower, upper, v))
     return [x, y, depth(x, y) + 0.007]
@@ -270,7 +289,7 @@ function createMouth(parent) {
   const geometry = meshShape([0, 0, 0], () => closedInk)
   geometry.morphAttributes.position = []
   geometry.morphAttributes.color = []
-  for (const weights of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+  for (const weights of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, 0, 1]]) {
     const target = meshShape(weights, (u, v) => {
       const tongue = limit((0.59 - 0.47 * (2 * u - 1) ** 2 - v) * 13)
       const inside = colorMix('#a66a71', '#eda19c', tongue)
@@ -350,15 +369,21 @@ function createMouth(parent) {
     offset.set(0.235 * Math.sign(view.x) * turn, -0.016 * turn)
     azimuth.set(view.x, Math.max(0, view.z)).normalize()
   }
-  return (weights, fallback) => {
+  return (weights, fallback, smile) => {
     const closure = 1 - (weights?.[1] ?? 0)
     mouth.morphTargetInfluences[0] = weights ? limit(weights[0] + weights[7] * 0.48 + weights[6] * 0.18) * closure : fallback
     mouth.morphTargetInfluences[1] = weights ? limit(weights[2] + weights[3]) * closure : 0
     mouth.morphTargetInfluences[2] = weights ? limit(weights[4] + weights[5] * 0.42 + weights[8] * 0.28) * closure : 0
+    mouth.morphTargetInfluences[3] = smile * (1 - 0.56 * fallback)
   }
 }
 
-export function face(_kit, head) {
-  createSkin(head)
-  return { eyes: [-1, 1].map(side => createEye(head, side)), mouth: createMouth(head) }
+export function face(kit, head) {
+  const blush = createSkin(head)
+  for (const side of [-1, 1]) {
+    kit.bead(head, [side * 0.728, -0.394, -0.045], [0.096, 0.113, 0.114], '#ffede1')
+    kit.bead(head, [side * 0.807, -0.392, -0.038], [0.024, 0.069, 0.066], '#eeaba2')
+    kit.bead(head, [side * 0.812, -0.423, -0.020], [0.025, 0.042, 0.041], '#ffd9c9')
+  }
+  return { blush, eyes: [-1, 1].map(side => createEye(head, side)), mouth: createMouth(head) }
 }

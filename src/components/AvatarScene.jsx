@@ -26,8 +26,9 @@ class PortraitBoundary extends Component {
   render() { return this.state.failed ? null : this.props.children }
 }
 
-function Studio({ character, yaw, talking, thinking, playback, closeUp, facePlayback, reducedMotion, onReady, onContextLost }) {
+function Studio({ character, yaw, pointer, talking, thinking, playback, closeUp, facePlayback, reducedMotion, onReady, onContextLost }) {
   const turntable = useRef(null)
+  const gaze = useRef({ x: 0, y: 0 })
   const { camera, gl, size, invalidate } = useThree()
   const whale = character.id === 'whale'
   const Portrait = whale ? WhalePortrait : LumaPortrait
@@ -40,16 +41,26 @@ function Studio({ character, yaw, talking, thinking, playback, closeUp, facePlay
     camera.position.set(0, centerY, 7)
     camera.lookAt(0, centerY, 0)
     camera.updateProjectionMatrix()
+    if (whale) {
+      // Project the shoe contact plane into the same CSS pixels as the canvas.
+      gl.domElement.style.setProperty('--floor-y', `${size.height / 2 + centerY * camera.zoom}px`)
+      gl.domElement.style.setProperty('--shadow-radius', `${0.86 * camera.zoom}px`)
+    }
     invalidate()
-  }, [camera, size.width, size.height, frame, invalidate])
+  }, [camera, gl, size.width, size.height, frame, whale, invalidate])
   useEffect(() => {
     const canvas = gl.domElement
     canvas.addEventListener('webglcontextlost', onContextLost)
     return () => canvas.removeEventListener('webglcontextlost', onContextLost)
   }, [gl, onContextLost])
   useFrame((_, delta) => {
-    turntable.current.rotation.y = reducedMotion ? yaw.current : MathUtils.damp(turntable.current.rotation.y, yaw.current, 15, delta)
-  })
+    const rotation = turntable.current.rotation
+    rotation.y = reducedMotion ? yaw.current : MathUtils.damp(rotation.y, yaw.current, 15, delta)
+    const tracking = thinking || playback ? 0 : MathUtils.smoothstep(Math.cos(rotation.y), 0.26, 0.94)
+    const focus = gaze.current
+    focus.x = reducedMotion ? 0 : MathUtils.damp(focus.x, tracking * pointer.current.x, 9, delta)
+    focus.y = reducedMotion ? 0 : MathUtils.damp(focus.y, tracking * pointer.current.y, 9, delta)
+  }, -1)
   return (
     <>
       <hemisphereLight color="#fffdfb" groundColor={whale ? '#e9e0e4' : '#f5eff1'} intensity={whale ? 1.75 : 2.82} />
@@ -57,7 +68,7 @@ function Studio({ character, yaw, talking, thinking, playback, closeUp, facePlay
       <directionalLight position={[3, 2, -3]} intensity={whale ? 0.9 : 0.48} color="#efeaff" />
       <group ref={turntable} rotation-y={character.restYaw ?? 0}>
         <Suspense fallback={null}>
-          <Portrait talking={talking} thinking={thinking} playback={playback}
+          <Portrait talking={talking} thinking={thinking} playback={playback} gaze={gaze.current}
             facePlayback={facePlayback} reducedMotion={reducedMotion} onReady={onReady} />
         </Suspense>
       </group>
@@ -71,6 +82,7 @@ export default function AvatarScene({ character, talking = false, thinking = fal
   const [visible, setVisible] = useState(true)
   const viewport = useRef(null)
   const drag = useRef(null)
+  const pointer = useRef({ x: 0, y: 0 })
   const yaw = useRef(character.restYaw ?? 0)
   const invalidate = useRef(null)
   const whale = character.id === 'whale'
@@ -88,16 +100,29 @@ export default function AvatarScene({ character, talking = false, thinking = fal
   }, [])
 
   function turn(angle) {
+    clearGaze()
     yaw.current = whale ? angle : MathUtils.clamp(angle, -0.55, 0.55)
     invalidate.current?.()
   }
+  function clearGaze() {
+    pointer.current.x = 0
+    pointer.current.y = 0
+  }
   function startDrag(event) {
     if (!available || !event.isPrimary || event.button !== 0) return
+    clearGaze()
     drag.current = { x: event.clientX, angle: yaw.current }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
-  function moveDrag(event) {
-    if (drag.current && event.isPrimary) turn(drag.current.angle + (event.clientX - drag.current.x) * (whale ? 0.012 : 0.0045))
+  function movePointer(event) {
+    if (!event.isPrimary) return
+    if (drag.current) {
+      turn(drag.current.angle + (event.clientX - drag.current.x) * (whale ? 0.012 : 0.0045))
+    } else if (available && !reducedMotion && event.pointerType === 'mouse') {
+      const rect = event.currentTarget.getBoundingClientRect()
+      pointer.current.x = 2 * (event.clientX - rect.left) / rect.width - 1
+      pointer.current.y = 1 - 2 * (event.clientY - rect.top) / rect.height
+    }
   }
   function keyboardTurn(event) {
     if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(event.key)) return
@@ -110,7 +135,7 @@ export default function AvatarScene({ character, talking = false, thinking = fal
       role={available ? 'group' : 'img'} aria-label={available
         ? `${character.name}的 3D ${closeUp ? '面部近景' : character.view}，可拖动或用左右方向键旋转`
         : `${character.name}的${character.view}，${character.description}`}
-      tabIndex={available ? 0 : undefined} onPointerDown={startDrag} onPointerMove={moveDrag}
+      tabIndex={available ? 0 : undefined} onPointerDown={startDrag} onPointerMove={movePointer} onPointerLeave={clearGaze}
       onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }}
       onLostPointerCapture={() => { drag.current = null }} onKeyDown={keyboardTurn}>
       {(!available || !ready) && (
@@ -122,10 +147,10 @@ export default function AvatarScene({ character, talking = false, thinking = fal
         <PortraitBoundary onFailure={() => setAvailable(false)}>
           <Canvas className="avatar-render" aria-hidden="true" orthographic flat
             camera={{ position: [0, 0, 7], near: 0.1, far: 20 }} dpr={[1, 3]}
-            gl={{ antialias: true, alpha: true, powerPreference: 'low-power' }}
+            gl={{ antialias: !whale, alpha: true, powerPreference: 'low-power' }}
             frameloop={reducedMotion || !visible ? 'demand' : 'always'}
             onCreated={(state) => { invalidate.current = state.invalidate }}>
-            <Studio character={character} yaw={yaw} thinking={thinking} talking={talking} playback={playback} closeUp={closeUp}
+            <Studio character={character} yaw={yaw} pointer={pointer} thinking={thinking} talking={talking} playback={playback} closeUp={closeUp}
               facePlayback={facePlayback} reducedMotion={reducedMotion} onReady={onReady} onContextLost={() => setAvailable(false)} />
           </Canvas>
         </PortraitBoundary>

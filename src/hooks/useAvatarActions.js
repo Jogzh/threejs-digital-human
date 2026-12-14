@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { sampleAction } from '../avatar/actions'
 
 export function useAvatarActions() {
   const [ready, setReady] = useState(false)
@@ -23,8 +24,12 @@ export function useAvatarActions() {
 
   function play(action) {
     if (!action) return
-    if (ready) setPlayback({ action, startedAt: performance.now() })
-    else queued.current = action
+    if (!ready) {
+      queued.current = action
+      return
+    }
+    const startedAt = performance.now()
+    setPlayback(previous => ({ action, startedAt, from: previous && sampleAction(previous, startedAt, false) }))
   }
 
   return { ready, setReady, playback: ready ? playback : null, play }
